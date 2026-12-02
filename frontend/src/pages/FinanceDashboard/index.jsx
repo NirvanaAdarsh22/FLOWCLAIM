@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../../components/layout/Navbar.jsx';
 import { financeApi } from '../../services/financeApi.js';
 import {
@@ -36,7 +37,20 @@ function formatINR(paise) {
 }
 
 export function FinanceDashboard() {
-  const [activeTab, setActiveTab] = useState('budgets');
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const resolveTabFromPath = (pathname) => {
+    if (pathname.endsWith('/ledger')) return 'ledger';
+    if (pathname.endsWith('/audit')) return 'audit';
+    return 'budgets';
+  };
+
+  const [activeTab, setActiveTab] = useState(() => resolveTabFromPath(location.pathname));
+
+  useEffect(() => {
+    setActiveTab(resolveTabFromPath(location.pathname));
+  }, [location.pathname]);
   const [budgets, setBudgets] = useState([]);
   const [ledgerEntries, setLedgerEntries] = useState([]);
   const [auditEvents, setAuditEvents] = useState([]);
@@ -169,7 +183,10 @@ export function FinanceDashboard() {
             {['budgets', 'ledger', 'audit'].map((tab) => (
               <button
                 key={tab}
-                onClick={() => setActiveTab(tab)}
+                onClick={() => {
+                  setActiveTab(tab);
+                  navigate(tab === 'budgets' ? '/finance/budgets' : `/finance/${tab}`);
+                }}
                 className={`fc-tab-btn ${activeTab === tab ? 'active' : ''}`}
               >
                 {tab === 'budgets' ? 'Budgets' : tab === 'ledger' ? 'Ledger' : 'Audit'}

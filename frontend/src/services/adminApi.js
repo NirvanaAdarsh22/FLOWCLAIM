@@ -25,10 +25,18 @@ async function request(path, options = {}) {
     const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
     if (res.status === 204) return null;
 
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => null);
+      throw new Error(errData?.message || 'Access denied. Administrator permissions required.');
+    }
+
     if (res.ok) {
       return await res.json();
     }
-  } catch {
+  } catch (err) {
+    if (err.message?.toLowerCase().includes('access denied')) {
+      throw err;
+    }
     // Backend offline or network failure: fall through to local fallback
   }
 

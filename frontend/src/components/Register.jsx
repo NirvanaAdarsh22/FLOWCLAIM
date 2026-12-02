@@ -14,6 +14,7 @@ export default function Register() {
     password: '',
     employeeId: '',
     department: 'Engineering',
+    role: 'employee',
   });
 
   const [error, setError] = useState('');
@@ -31,7 +32,7 @@ export default function Register() {
     e.preventDefault();
     setError('');
 
-    if (Object.values(formData).some((v) => !v.trim())) {
+    if (Object.values(formData).some((v) => !String(v).trim())) {
       setError('Please fill in all fields.');
       return;
     }
@@ -43,8 +44,15 @@ export default function Register() {
 
     try {
       setLoading(true);
-      await register(formData);
-      navigate('/dashboard');
+      const data = await register(formData);
+      const createdRole = data?.user?.role?.toLowerCase();
+      if (createdRole === 'finance_manager') {
+        navigate('/finance');
+      } else if (createdRole === 'manager') {
+        navigate('/manager');
+      } else {
+        navigate('/dashboard');
+      }
     } catch (err) {
       setError(err.message || 'Registration failed.');
     } finally {
@@ -100,11 +108,11 @@ export default function Register() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             <div className="fc-input-group">
-              <label className="fc-input-label">Employee ID</label>
+              <label className="fc-input-label">Staff / Employee ID</label>
               <input
                 type="text"
                 name="employeeId"
-                placeholder="EMP-8021"
+                placeholder="EMP-8021 / MGR-3310"
                 value={formData.employeeId}
                 onChange={handleChange}
                 className="fc-input"
@@ -124,8 +132,23 @@ export default function Register() {
                 <option value="Product">Product & Design</option>
                 <option value="Sales">Sales & Marketing</option>
                 <option value="Operations">Operations</option>
+                <option value="Finance">Finance & Treasury</option>
               </select>
             </div>
+          </div>
+
+          <div className="fc-input-group">
+            <label className="fc-input-label">Account Role</label>
+            <select
+              name="role"
+              value={formData.role}
+              onChange={handleChange}
+              className="fc-input"
+            >
+              <option value="employee">Employee (Submit & Track Claims)</option>
+              <option value="manager">Manager (Review & Approve Claims)</option>
+              <option value="finance_manager">Finance Officer (Budgets, Ledger & Audit)</option>
+            </select>
           </div>
 
           <div className="fc-input-group">

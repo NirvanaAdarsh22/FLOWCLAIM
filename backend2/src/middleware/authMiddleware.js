@@ -22,7 +22,14 @@ const DEMO_PERSONAS = {
     name: "Finance Officer",
     email: "finance@flowclaim.internal",
     employeeId: "FIN-1002",
-    role: "finance"
+    role: "finance_manager"
+  },
+  finance_manager: {
+    id: "user-fin-1",
+    name: "Finance Officer",
+    email: "finance@flowclaim.internal",
+    employeeId: "FIN-1002",
+    role: "finance_manager"
   },
   system_admin: {
     id: "user-admin-1",
@@ -37,11 +44,6 @@ const authMiddleware = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    // In local development, fall back to default demo employee if no token was attached
-    if (process.env.NODE_ENV !== "production") {
-      req.user = { ...DEMO_PERSONAS.employee };
-      return next();
-    }
     return res.status(401).json({
       success: false,
       message: "Access denied. No token provided."
@@ -50,8 +52,18 @@ const authMiddleware = async (req, res, next) => {
 
   const token = authHeader.slice(7);
 
-  // Fast-path support for frontend demo persona switching
+  // Fast-path support for demo persona switching (disabled in production unless explicitly enabled)
+  const allowDemoAuth =
+    process.env.ENABLE_DEMO_AUTH === "true" ||
+    process.env.NODE_ENV !== "production";
+
   if (token.startsWith("jwt-") && token.endsWith("-token")) {
+    if (!allowDemoAuth) {
+      return res.status(401).json({
+        success: false,
+        message: "Demo authentication tokens are disabled in production."
+      });
+    }
     const roleKey = token.slice(4, -6).toLowerCase();
     const persona = DEMO_PERSONAS[roleKey] || DEMO_PERSONAS.employee;
     req.user = { ...persona };
@@ -62,18 +74,10 @@ const authMiddleware = async (req, res, next) => {
   try {
     decoded = jwt.verify(token, env.JWT_SECRET);
   } catch (err) {
-    // If expired or signed by old key in development, decode gracefully or fallback to demo
-    decoded = jwt.decode(token);
-    if (!decoded || (!decoded.id && !decoded.email && !decoded.employeeId)) {
-      if (process.env.NODE_ENV !== "production") {
-        req.user = { ...DEMO_PERSONAS.employee };
-        return next();
-      }
-      return res.status(401).json({
-        success: false,
-        message: "Invalid or expired token"
-      });
-    }
+    return res.status(401).json({
+      success: false,
+      message: "Invalid or expired token"
+    });
   }
 
   try {

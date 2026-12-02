@@ -15,6 +15,7 @@ import { createProcessClaimProcessor } from './processors/processClaim.js';
 import { createCommitManagerApprovalProcessor } from './processors/commitManagerApproval.js';
 import { createReconciliationService } from './services/reconciliationService.js';
 import * as policyEngine from '../../packages/policy-engine/src/index.js';
+import * as receiptAiPackage from '../../packages/receipt-ai/src/index.js';
 import { createAnomalyEngine } from '../../packages/anomaly-engine/src/index.js';
 
 async function bootstrap() {
@@ -44,7 +45,9 @@ async function bootstrap() {
   // 3. Initialize ports and stage services
   const claimState = createClaimStateClient();
   const storage = createReceiptStorageClient();
-  const receiptAi = createReceiptAiAdapter();
+  const receiptAi = createReceiptAiAdapter({
+    receiptAiModule: receiptAiPackage,
+  });
   const anomalyEngine = createAnomalyEngine({ config: { k: 5, threshold: 2.5 } });
   const ledger = {
     async commitClaim(input) {

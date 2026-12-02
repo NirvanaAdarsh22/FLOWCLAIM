@@ -38,6 +38,11 @@ const claimSchema = new mongoose.Schema(
       type: String,
       default: "INR"
     },
+    merchant: {
+      type: String,
+      trim: true,
+      default: ""
+    },
     description: {
       type: String,
       trim: true,
@@ -59,6 +64,10 @@ const claimSchema = new mongoose.Schema(
     policyViolations: {
       type: [String],
       default: []
+    },
+    verifiedReceipt: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
     },
     stageResults: {
       type: mongoose.Schema.Types.Mixed,

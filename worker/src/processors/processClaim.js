@@ -77,6 +77,7 @@ export function createProcessClaimProcessor(dependencies) {
       claimId,
       bytes: receiptObj.bytes,
       contentType: receiptObj.contentType || context.receipt.contentType,
+      fileName: context.receipt?.objectKey || '',
     });
 
     await claimState.saveStageResult(claimId, 'extraction', extractionResult);
@@ -85,15 +86,17 @@ export function createProcessClaimProcessor(dependencies) {
       if (extractionResult.retryable) {
         throw new Error(`Retryable extraction failure: ${extractionResult.message}`);
       }
+      const isNonDoc = extractionResult.code === 'NOT_A_FINANCIAL_DOCUMENT';
+      const targetStatus = isNonDoc ? 'REJECTED' : 'NEEDS_REVIEW';
       await claimState.transition({
         claimId,
         from: 'PARSING',
-        to: 'NEEDS_REVIEW',
-        transitionKey: `claim:${claimId}:transition:PARSING-NEEDS_REVIEW:extraction-invalid`,
-        reason: `EXTRACTION_INVALID: ${extractionResult.message}`,
+        to: targetStatus,
+        transitionKey: `claim:${claimId}:transition:PARSING-${targetStatus}:extraction-invalid`,
+        reason: isNonDoc ? `REJECTED: ${extractionResult.message}` : `EXTRACTION_INVALID: ${extractionResult.message}`,
         actor: 'SYSTEM',
       });
-      return { claimId, status: 'NEEDS_REVIEW', reason: 'EXTRACTION_INVALID' };
+      return { claimId, status: targetStatus, reason: extractionResult.code };
     }
 
     // 4. Duplicate Verification
@@ -153,6 +156,7 @@ export function createProcessClaimProcessor(dependencies) {
             claimedAmountMinor: context.claimedAmountMinor,
             employeeRole: context.employeeRole,
             businessPurpose: context.businessPurpose,
+            merchant: context.merchant || '',
           },
           receipt: extractionResult.data,
           now: new Date().toISOString(),
@@ -227,15 +231,19 @@ export function createProcessClaimProcessor(dependencies) {
     await claimState.saveStageResult(claimId, 'anomaly', anomalyResult);
 
     if (anomalyResult.flagged) {
+      const isExtreme = typeof anomalyResult.score === 'number' && anomalyResult.score >= 4.0;
+      const targetStatus = isExtreme ? 'REJECTED' : 'NEEDS_REVIEW';
       await claimState.transition({
         claimId,
         from: 'ANOMALY_CHECK',
-        to: 'NEEDS_REVIEW',
-        transitionKey: `claim:${claimId}:transition:ANOMALY_CHECK-NEEDS_REVIEW:anomaly-flagged`,
-        reason: `Anomaly flagged: ${anomalyResult.explanation} (score: ${anomalyResult.score})`,
+        to: targetStatus,
+        transitionKey: `claim:${claimId}:transition:ANOMALY_CHECK-${targetStatus}:anomaly-${isExtreme ? 'extreme' : 'flagged'}`,
+        reason: isExtreme
+          ? `REJECTED: Extreme anomaly detected (score: ${anomalyResult.score})`
+          : `Anomaly flagged: ${anomalyResult.explanation} (score: ${anomalyResult.score})`,
         actor: 'SYSTEM',
       });
-      return { claimId, status: 'NEEDS_REVIEW', anomalyResult };
+      return { claimId, status: targetStatus, anomalyResult };
     }
 
     // 7. Stage 7: Financial Ledger Commit

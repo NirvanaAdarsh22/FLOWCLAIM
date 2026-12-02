@@ -19,6 +19,10 @@ export const createRateLimiter = ({
   const windowSeconds = Math.ceil(windowMs / 1000);
 
   return async (req, res, next) => {
+    if (process.env.NODE_ENV === "test") {
+      return next();
+    }
+
     try {
       const ip =
         req.ip ||

@@ -4,24 +4,35 @@ import jwt from "jsonwebtoken";
 import pool from "../../config/postgresql.js";
 import env from "../../config/env.js";
 
+const ALLOWED_SIGNUP_ROLES = new Set(["employee", "manager", "finance_manager"]);
+
 export const registerUser = async ({
   name,
   email,
   password,
   employeeId,
-  department = "General"
+  department = "General",
+  role = "employee"
 }) => {
   const passwordHash = await bcrypt.hash(password, 12);
+  const safeRole = ALLOWED_SIGNUP_ROLES.has(role) ? role : "employee";
 
   const result = await pool.query(
     `INSERT INTO users
       (full_name, email, password_hash, employee_id, department, role)
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING id, full_name, email, employee_id, department, role, is_active`,
-    [name, email.toLowerCase(), passwordHash, employeeId, department, "employee"]
+    [name, email.toLowerCase(), passwordHash, employeeId, department, safeRole]
   );
 
-  return result.rows[0];
+  const user = result.rows[0];
+  const token = jwt.sign(
+    { id: user.id, role: user.role },
+    env.JWT_SECRET,
+    { expiresIn: env.JWT_EXPIRES_IN || "1d" }
+  );
+
+  return { user, token };
 };
 
 export const loginUser = async ({ email, password }) => {

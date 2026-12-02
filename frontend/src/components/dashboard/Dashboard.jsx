@@ -95,10 +95,15 @@ function normalizeBackendClaim(c) {
   else if (isDuplicate) stage = 'Stage 4: Duplicate Flagged';
   else if (isReview) stage = 'Stage 8: Pending Human Review';
 
+  const extractedReceipt =
+    c.verifiedReceipt ||
+    c.stageResults?.extraction?.data ||
+    (c.stageResults?.extraction?.totalMinor ? c.stageResults.extraction : null);
+
   return {
     id: c.claimId || c._id,
     title: c.description || `${c.category} Expense`,
-    merchant: c.description?.split(/[:|-]/)[0]?.trim() || c.category || 'Vendor',
+    merchant: c.merchant || c.description?.split(/[:|-]/)[0]?.trim() || c.category || 'Vendor',
     category: c.category,
     amountPaise: c.amountMinor || Math.round((c.amount || 0) * 100),
     currency: c.currency || 'INR',
@@ -108,12 +113,14 @@ function normalizeBackendClaim(c) {
     anomalyScore: c.stageResults?.anomaly?.score || (isReview ? 0.75 : 0.08),
     dHash: c.receiptFingerprint || 'a71b4e99f0321bc4',
     receiptUrl: c.receiptUrl,
+    verifiedReceipt: extractedReceipt,
+    policyViolations: c.policyViolations || [],
     reviewReason: (c.policyViolations && c.policyViolations.length > 0)
-      ? c.policyViolations.join(', ')
+      ? c.policyViolations.join(' • ')
       : (isDuplicate ? 'Duplicate receipt or matching expense details detected' : null),
     pipeline: {
       dHashVerified: Boolean(c.receiptFingerprint),
-      aiExtracted: Boolean(c.stageResults?.extraction),
+      aiExtracted: Boolean(extractedReceipt),
       policyDAG: isApproved,
       anomalyChecked: true,
       ledgerCommitted: isApproved,
@@ -130,8 +137,8 @@ function formatINR(paise) {
 }
 
 export default function Dashboard() {
-  const { user, role } = useAuth();
-  const [claims, setClaims] = useState(INITIAL_FALLBACK_CLAIMS);
+  const { user, role, isDemo } = useAuth();
+  const [claims, setClaims] = useState([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,20 +150,23 @@ export default function Dashboard() {
   const loadClaims = useCallback(async () => {
     try {
       setLoading(true);
-      const isManagerOrAdmin = role === 'MANAGER' || role === 'SYSTEM_ADMIN' || role === 'FINANCE_ADMIN';
+      const isManagerOrAdmin = role === 'manager' || role === 'admin';
       const result = isManagerOrAdmin
         ? await claimsApi.getManagerClaims()
         : await claimsApi.getMyClaims();
 
-      if (Array.isArray(result) && result.length > 0) {
+      if (Array.isArray(result)) {
         setClaims(result.map(normalizeBackendClaim));
       }
     } catch (err) {
-      console.warn('Using existing claims state:', err.message);
+      console.warn('Unable to fetch claims:', err.message);
+      if (isDemo && claims.length === 0) {
+        setClaims(INITIAL_FALLBACK_CLAIMS);
+      }
     } finally {
       setLoading(false);
     }
-  }, [role]);
+  }, [role, isDemo]);
 
   useEffect(() => {
     loadClaims();
@@ -223,8 +233,9 @@ export default function Dashboard() {
     return true;
   });
 
-  // Calculate Metrics
-  const totalAmountPaise = claims.reduce((acc, c) => acc + (c.amountPaise || 0), 0);
+  // Calculate Metrics (exclude REJECTED claims from Total Disbursed & Active)
+  const activeClaims = claims.filter((c) => c.status !== 'REJECTED' && c.status !== 'Rejected');
+  const totalAmountPaise = activeClaims.reduce((acc, c) => acc + (c.amountPaise || 0), 0);
   const approvedAmountPaise = claims
     .filter((c) => c.status === 'AUTO_APPROVED' || c.status === 'APPROVED')
     .reduce((acc, c) => acc + (c.amountPaise || 0), 0);
@@ -242,7 +253,7 @@ export default function Dashboard() {
           <div className="fc-hero-text">
             <div className="fc-hero-badge">
               <span className="fc-hero-dot" />
-              <span>Real-Time Corporate Expense Portal ({role})</span>
+              <span>Real-Time Corporate Expense Portal ({role.replace('_', ' ').toUpperCase()})</span>
             </div>
             <h1>Welcome, {user?.name || 'Alex Vance'}</h1>
             <p>
@@ -288,7 +299,7 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="fc-kpi-figure">{formatINR(totalAmountPaise)}</div>
-            <div className="fc-kpi-meta">Across {claims.length} registered claims</div>
+            <div className="fc-kpi-meta">Across {activeClaims.length} active claim{activeClaims.length === 1 ? '' : 's'} ({claims.length} total)</div>
           </div>
 
           <div className="fc-kpi-card">
@@ -449,7 +460,7 @@ export default function Dashboard() {
                       <td style={{ textAlign: 'right' }}>
                         <div className="fc-row-actions">
                           {/* Manager Quick Review Buttons */}
-                          {(role === 'MANAGER' || role === 'SYSTEM_ADMIN') &&
+                          {(role === 'manager' || role === 'admin') &&
                             (claim.status === 'NEEDS_REVIEW' || claim.status === 'POSSIBLE_DUPLICATE') && (
                               <>
                                 <button

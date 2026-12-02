@@ -3,6 +3,8 @@ import { checkDatabaseHealth } from "../controllers/healthController.js";
 import authRoutes from "../modules/auth/auth.routes.js";
 import claimRoutes from "../modules/claims/claim.routes.js";
 import receiptRoutes from "../modules/receipts/receipt.routes.js";
+import financeRoutes from "../modules/finance/finance.routes.js";
+import adminRoutes from "../modules/admin/admin.routes.js";
 import protectedRoutes from "./protected.routes.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 import roleMiddleware from "../middleware/roleMiddleware.js";
@@ -22,6 +24,8 @@ router.get("/health", checkDatabaseHealth);
 router.use("/auth", authRoutes);
 router.use("/claims", claimRoutes);
 router.use("/receipts", receiptRoutes);
+router.use("/finance", financeRoutes);
+router.use("/admin", adminRoutes);
 
 // Manager specific direct routes
 router.get("/manager/claims", authMiddleware, roleMiddleware("manager", "admin"), getManagerClaims);

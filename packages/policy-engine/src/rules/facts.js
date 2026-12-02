@@ -59,11 +59,53 @@ export function buildFactContext(facts) {
     }
   }
 
-  // Calculate derived.claimedMatchesReceipt
+  // Calculate derived.claimedMatchesReceipt (allowing within 1 INR / 100 paise rounding tolerance)
   const claimedMatchesReceipt =
     typeof claim.claimedAmountMinor === 'number' &&
     typeof receipt.totalMinor === 'number' &&
-    claim.claimedAmountMinor === receipt.totalMinor;
+    Math.abs(claim.claimedAmountMinor - receipt.totalMinor) <= 100;
+
+  // Calculate derived.severeAmountInflation (claimed > 200% of receipt total)
+  const severeAmountInflation =
+    typeof claim.claimedAmountMinor === 'number' &&
+    typeof receipt.totalMinor === 'number' &&
+    receipt.totalMinor > 0 &&
+    claim.claimedAmountMinor > 2 * receipt.totalMinor;
+
+  // Calculate derived.merchantMatchesReceipt
+  const claimMerchant = (claim.merchant || '').trim().toLowerCase();
+  const receiptMerchant = (receipt.merchant || '').trim().toLowerCase();
+  const merchantMatchesReceipt =
+    !claimMerchant ||
+    !receiptMerchant ||
+    claimMerchant.includes(receiptMerchant) ||
+    receiptMerchant.includes(claimMerchant);
+
+  // Calculate derived.categoryMatchesReceipt
+  const claimCategory = (claim.category || '').trim().toLowerCase();
+  const detectedCategory = (receipt.detectedCategory || '').trim().toLowerCase();
+  const lineItemTexts = Array.isArray(receipt.lineItems)
+    ? receipt.lineItems.map((i) => (i.description || '').toLowerCase()).join(' ')
+    : '';
+  const receiptContextText = `${receiptMerchant} ${lineItemTexts} ${detectedCategory}`;
+
+  let categoryMatchesReceipt = true;
+  if (claimCategory === 'food') {
+    const nonFoodMarkers = ['repair', 'cable', 'hardware', 'pedal', 'mechanic', 'flight', 'airline', 'fuel', 'petrol', 'hotel stay', 'lodging'];
+    if (nonFoodMarkers.some((kw) => receiptContextText.includes(kw))) {
+      categoryMatchesReceipt = false;
+    }
+  } else if (claimCategory === 'travel') {
+    const nonTravelMarkers = ['pizza', 'burger', 'buffet', 'groceries', 'stationery', 'printer paper'];
+    if (nonTravelMarkers.some((kw) => receiptContextText.includes(kw))) {
+      categoryMatchesReceipt = false;
+    }
+  } else if (claimCategory === 'fuel') {
+    const nonFuelMarkers = ['restaurant', 'flight', 'software', 'laptop', 'pedal'];
+    if (nonFuelMarkers.some((kw) => receiptContextText.includes(kw))) {
+      categoryMatchesReceipt = false;
+    }
+  }
 
   // Calculate receipt.lineItemCount
   const lineItemCount = Array.isArray(receipt.lineItems) ? receipt.lineItems.length : 0;
@@ -83,6 +125,9 @@ export function buildFactContext(facts) {
 
     'derived.receiptAgeDays': receiptAgeDays,
     'derived.claimedMatchesReceipt': claimedMatchesReceipt,
+    'derived.merchantMatchesReceipt': merchantMatchesReceipt,
+    'derived.categoryMatchesReceipt': categoryMatchesReceipt,
+    'derived.severeAmountInflation': severeAmountInflation,
   };
 }
 

@@ -7,6 +7,7 @@ export const createClaimSchema = z.object({
   }),
   amount: z.number().positive("Amount must be greater than 0"),
   currency: z.string().default("INR"),
+  merchant: z.string().optional().default(""),
   description: z.string().optional().default(""),
   receiptUrl: z.string().optional().nullable(),
   receiptFingerprint: z.string().optional().nullable()

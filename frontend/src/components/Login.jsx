@@ -28,31 +28,28 @@ export default function Login() {
   const handleQuickDemo = (roleKey) => {
     const personas = {
       employee: {
-        email: 'alex.vance@flowclaim.internal',
-        password: 'Password123!',
-        user: { id: 'usr-101', name: 'Alex Vance', email: 'alex.vance@flowclaim.internal', role: 'EMPLOYEE', department: 'Engineering' },
+        token: 'jwt-employee-token',
+        user: { id: 'usr-101', name: 'Alex Vance', email: 'alex.vance@flowclaim.internal', role: 'employee', employeeId: 'EMP-7489', department: 'Engineering', isDemo: true },
       },
       manager: {
-        email: 'sarah.connor@flowclaim.internal',
-        password: 'Password123!',
-        user: { id: 'usr-202', name: 'Sarah Connor', email: 'sarah.connor@flowclaim.internal', role: 'MANAGER', department: 'Engineering Leadership' },
+        token: 'jwt-manager-token',
+        user: { id: 'usr-202', name: 'Sarah Connor', email: 'sarah.connor@flowclaim.internal', role: 'manager', employeeId: 'MGR-3310', department: 'Engineering Leadership', isDemo: true },
       },
       finance: {
-        email: 'finance@flowclaim.internal',
-        password: 'Password123!',
-        user: { id: 'user-fin-1', name: 'Finance Officer', email: 'finance@flowclaim.internal', role: 'FINANCE_ADMIN', department: 'Treasury' },
+        token: 'jwt-finance_admin-token',
+        user: { id: 'user-fin-1', name: 'Finance Officer', email: 'finance@flowclaim.internal', role: 'finance_manager', employeeId: 'FIN-1002', department: 'Treasury & Accounting', isDemo: true },
       },
       admin: {
-        email: 'admin@flowclaim.internal',
-        password: 'Password123!',
-        user: { id: 'user-admin-1', name: 'Chief SysAdmin', email: 'admin@flowclaim.internal', role: 'SYSTEM_ADMIN', department: 'Operations' },
+        token: 'jwt-system_admin-token',
+        user: { id: 'user-admin-1', name: 'Chief SysAdmin', email: 'admin@flowclaim.internal', role: 'admin', employeeId: 'ADM-0001', department: 'Infrastructure Operations', isDemo: true },
       },
     };
 
     const p = personas[roleKey] || personas.employee;
-    login(p.user, `jwt-token-${roleKey}`);
+    login(p.user, p.token);
     if (roleKey === 'finance') navigate('/finance');
     else if (roleKey === 'admin') navigate('/admin');
+    else if (roleKey === 'manager') navigate('/manager');
     else navigate('/dashboard');
   };
 
@@ -68,11 +65,13 @@ export default function Login() {
     try {
       setLoading(true);
       const data = await login(formData.email, formData.password);
-      const role = data?.user?.role?.toUpperCase();
-      if (role === 'ADMIN' || role === 'SYSTEM_ADMIN') {
+      const role = data?.user?.role?.toLowerCase();
+      if (role === 'admin' || role === 'system_admin') {
         navigate('/admin');
-      } else if (role === 'FINANCE_ADMIN' || role === 'FINANCE_MANAGER' || role === 'FINANCE') {
+      } else if (role === 'finance_admin' || role === 'finance_manager' || role === 'finance') {
         navigate('/finance');
+      } else if (role === 'manager') {
+        navigate('/manager');
       } else {
         navigate('/dashboard');
       }

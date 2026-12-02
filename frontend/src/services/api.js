@@ -64,7 +64,7 @@ export const userStorage = {
  * Unified fetch wrapper that injects Authorization headers and standardizes errors.
  */
 export async function apiRequest(endpoint, options = {}) {
-  let token = tokenStorage.get() || 'jwt-employee-token';
+  const token = tokenStorage.get();
 
   const headers = {
     'Content-Type': 'application/json',
@@ -84,10 +84,6 @@ export async function apiRequest(endpoint, options = {}) {
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
-    if (res.status === 401) {
-      // Heal stale/expired tokens automatically
-      tokenStorage.set('jwt-employee-token');
-    }
     const errorMsg =
       data?.message ||
       (Array.isArray(data?.errors) ? data.errors.join(', ') : null) ||
@@ -107,7 +103,7 @@ export const authApi = {
    * Backend returns: { success: true, message: string, user: Object }
    */
   async register(data) {
-    return apiRequest('/auth/register', {
+    const resData = await apiRequest('/auth/register', {
       method: 'POST',
       body: JSON.stringify({
         name: data.name?.trim(),
@@ -115,8 +111,18 @@ export const authApi = {
         password: data.password,
         employeeId: data.employeeId?.trim(),
         department: data.department?.trim() || 'General',
+        role: data.role || 'employee',
       }),
     });
+
+    if (resData?.token) {
+      tokenStorage.set(resData.token);
+    }
+    if (resData?.user) {
+      userStorage.set(resData.user);
+    }
+
+    return resData;
   },
 
   /**
@@ -224,7 +230,7 @@ export const claimsApi = {
   },
 
   async uploadReceipt(file) {
-    const token = tokenStorage.get() || 'jwt-employee-token';
+    const token = tokenStorage.get();
     const formData = new FormData();
     formData.append('file', file);
 
@@ -237,9 +243,6 @@ export const claimsApi = {
     });
 
     if (!res.ok) {
-      if (res.status === 401) {
-        tokenStorage.set('jwt-employee-token');
-      }
       const errData = await res.json().catch(() => null);
       throw new Error(errData?.message || `Receipt upload failed: HTTP ${res.status}`);
     }

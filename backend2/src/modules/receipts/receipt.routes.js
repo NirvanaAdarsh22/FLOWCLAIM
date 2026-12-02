@@ -14,20 +14,40 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "application/pdf"
+]);
+
+const ALLOWED_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".pdf"]);
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadDir);
   },
   filename: (req, file, cb) => {
     const timestamp = Date.now();
+    const empTag = (req.user?.employeeId || "anon").replace(/[^a-zA-Z0-9_-]/g, "_");
     const sanitized = file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_");
-    cb(null, `${timestamp}_${sanitized}`);
+    cb(null, `${timestamp}_${empTag}_${sanitized}`);
   }
 });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 } // 10MB
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    const mimeOk = ALLOWED_MIME_TYPES.has((file.mimetype || "").toLowerCase());
+    const extOk = ALLOWED_EXTENSIONS.has(ext);
+    if (!mimeOk || !extOk) {
+      return cb(new Error("Unsupported file type. Only JPEG, PNG, WEBP, and PDF receipts are allowed."));
+    }
+    cb(null, true);
+  }
 });
 
 const router = Router();
@@ -60,7 +80,17 @@ router.post("/upload-url", async (req, res) => {
 });
 
 // Multipart file upload
-router.post("/upload", upload.single("file"), (req, res) => {
+router.post("/upload", (req, res, next) => {
+  upload.single("file")(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({
+        success: false,
+        message: err.message || "Invalid receipt file upload"
+      });
+    }
+    next();
+  });
+}, (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -93,13 +123,30 @@ router.put("/upload/:fileKey", (req, res) => {
   try {
     const { fileKey } = req.params;
     const sanitizedKey = path.basename(decodeURIComponent(fileKey));
-    const targetPath = path.join(uploadDir, sanitizedKey);
+    const ext = path.extname(sanitizedKey).toLowerCase();
+    if (!ALLOWED_EXTENSIONS.has(ext)) {
+      return res.status(400).json({
+        success: false,
+        message: "Unsupported file extension. Only JPEG, PNG, WEBP, and PDF are allowed."
+      });
+    }
+
+    const empTag = (req.user?.employeeId || "anon").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const scopedKey = sanitizedKey.includes(`_${empTag}_`) ? sanitizedKey : `${empTag}_${sanitizedKey}`;
+    const targetPath = path.join(uploadDir, scopedKey);
+
+    if (fs.existsSync(targetPath)) {
+      return res.status(409).json({
+        success: false,
+        message: "File key already exists"
+      });
+    }
 
     const writeStream = fs.createWriteStream(targetPath);
     req.pipe(writeStream);
 
     writeStream.on("finish", () => {
-      const relativeUrl = `/uploads/receipts/${sanitizedKey}`;
+      const relativeUrl = `/uploads/receipts/${scopedKey}`;
       const fullUrl = `${req.protocol}://${req.get("host")}${relativeUrl}`;
       return res.status(200).json({
         success: true,

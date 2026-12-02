@@ -5,7 +5,9 @@
   "type": "module",
   "main": "src/worker.js",
   "imports": {
-    "@flowclaim/fraud-engine": "../packages/fraud-engine/src/index.js"
+    "@flowclaim/fraud-engine": "../packages/fraud-engine/src/index.js",
+    "@flowclaim/receipt-ai": "../packages/receipt-ai/src/index.js",
+    "@flowclaim/policy-engine": "../packages/policy-engine/src/index.js"
   },
   "scripts": {
     "start": "node src/worker.js",

@@ -40,7 +40,7 @@ export function createReceiptExtractor({ client, config = {} }) {
      * @param {{ claimId: string, bytes: Uint8Array, contentType: string }} req
      * @returns {Promise<import('@flowclaim/shared-types').ExtractionResult | any>}
      */
-    async extract({ claimId, bytes, contentType }) {
+    async extract({ claimId, bytes, contentType, fileName }) {
       // 1. Verify content type
       if (!contentType || !SUPPORTED_CONTENT_TYPES.includes(contentType)) {
         return createExtractionError(
@@ -70,6 +70,7 @@ export function createReceiptExtractor({ client, config = {} }) {
           file: {
             bytes,
             mimeType: contentType,
+            fileName,
           },
           responseJsonSchema: GEMINI_RECEIPT_JSON_SCHEMA,
         });

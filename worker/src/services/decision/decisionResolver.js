@@ -76,6 +76,15 @@ export function resolveDeterministicDecision(params) {
 
   // Precedence Rule 1: Extraction Failure
   if (extraction && !extraction.ok) {
+    if (extraction.code === 'NOT_A_FINANCIAL_DOCUMENT') {
+      return {
+        outcome: 'REJECTED',
+        reasonCodes: ['NOT_A_FINANCIAL_DOCUMENT', 'INVALID_RECEIPT_IMAGE'],
+        policyVersion,
+        decidedBy: 'SYSTEM',
+        decidedAt,
+      };
+    }
     return {
       outcome: 'NEEDS_REVIEW',
       reasonCodes: ['EXTRACTION_INVALID', extraction.code],
@@ -127,6 +136,15 @@ export function resolveDeterministicDecision(params) {
 
   // Precedence Rule 4: Anomaly Detection
   if (anomaly && anomaly.flagged) {
+    if (typeof anomaly.score === 'number' && anomaly.score >= 4.0) {
+      return {
+        outcome: 'REJECTED',
+        reasonCodes: ['EXTREME_ANOMALY', `SCORE_${anomaly.score}`],
+        policyVersion,
+        decidedBy: 'SYSTEM',
+        decidedAt,
+      };
+    }
     return {
       outcome: 'NEEDS_REVIEW',
       reasonCodes: ['ANOMALY_FLAGGED'],

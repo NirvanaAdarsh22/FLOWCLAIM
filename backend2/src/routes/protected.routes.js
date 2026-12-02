@@ -31,4 +31,7 @@ router.get(
   }
 );
 
+router.use("/finance", authMiddleware, roleMiddleware("finance_manager", "admin"));
+router.use("/admin", authMiddleware, roleMiddleware("admin"));
+
 export default router;

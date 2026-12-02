@@ -27,12 +27,13 @@ export const register = async (req, res) => {
       });
     }
 
-    const user = await registerUser(validation.data);
+    const { user, token } = await registerUser(validation.data);
 
     return res.status(201).json({
       success: true,
       message: "User registered successfully",
-      user
+      user,
+      token
     });
 
   } catch (error) {

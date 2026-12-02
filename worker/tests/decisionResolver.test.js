@@ -14,6 +14,15 @@ describe('Deterministic Decision Resolver unit tests (§4 Decision Order)', () =
     assert.equal(res.decidedBy, 'SYSTEM');
   });
 
+  test('Rule 1b: non-financial document extraction yields REJECTED immediately', () => {
+    const res = resolveDeterministicDecision({
+      extraction: { ok: false, code: 'NOT_A_FINANCIAL_DOCUMENT', message: 'Not a receipt', retryable: false },
+    });
+    assert.equal(res.outcome, 'REJECTED');
+    assert.deepEqual(res.reasonCodes, ['NOT_A_FINANCIAL_DOCUMENT', 'INVALID_RECEIPT_IMAGE']);
+    assert.equal(res.decidedBy, 'SYSTEM');
+  });
+
   test('Rule 2: CONFIRMED_DUPLICATE yields POSSIBLE_DUPLICATE (never auto-rejected)', () => {
     const res = resolveDeterministicDecision({
       extraction: { ok: true, data: {} },
@@ -71,6 +80,17 @@ describe('Deterministic Decision Resolver unit tests (§4 Decision Order)', () =
     });
     assert.equal(res.outcome, 'NEEDS_REVIEW');
     assert.deepEqual(res.reasonCodes, ['ANOMALY_FLAGGED']);
+  });
+
+  test('Rule 4c: extreme anomaly score >= 4.0 yields REJECTED immediately', () => {
+    const res = resolveDeterministicDecision({
+      extraction: { ok: true, data: {} },
+      verification: { verdict: 'NOT_DUPLICATE' },
+      policy: { outcome: 'PASS', violations: [] },
+      anomaly: { flagged: true, score: 4.5, status: 'SCORED' },
+    });
+    assert.equal(res.outcome, 'REJECTED');
+    assert.deepEqual(res.reasonCodes, ['EXTREME_ANOMALY', 'SCORE_4.5']);
   });
 
   test('Rule 4b: INSUFFICIENT_HISTORY is not flagged and proceeds', () => {

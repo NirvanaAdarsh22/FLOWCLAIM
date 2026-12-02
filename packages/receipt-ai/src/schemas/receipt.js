@@ -17,6 +17,7 @@ export const EXTRACTION_FAILURE_CODES = Object.freeze([
   'INCONSISTENT_TOTALS',
   'UNSUPPORTED_FILE',
   'MODEL_UNAVAILABLE',
+  'NOT_A_FINANCIAL_DOCUMENT',
 ]);
 
 /**
@@ -64,6 +65,15 @@ export function validateReceiptShape(data) {
       ok: false,
       code: 'MALFORMED_OUTPUT',
       error: 'Extraction output must be a valid JSON object',
+    };
+  }
+
+  // 0. Financial document verification check
+  if (data.isFinancialDocument === false || data.documentType === 'NOT_A_FINANCIAL_DOCUMENT') {
+    return {
+      ok: false,
+      code: 'NOT_A_FINANCIAL_DOCUMENT',
+      error: 'Uploaded file is not a valid receipt or financial invoice',
     };
   }
 
@@ -170,6 +180,15 @@ export function validateReceiptShape(data) {
 export const GEMINI_RECEIPT_JSON_SCHEMA = Object.freeze({
   type: 'object',
   properties: {
+    isFinancialDocument: {
+      type: 'boolean',
+      description: 'True if image is a genuine financial receipt, invoice, bill, or cash voucher. False if it is a random photo, person, pet, landscape, meme, screenshot of code, or non-financial image.',
+    },
+    documentType: {
+      type: 'string',
+      enum: ['RECEIPT', 'INVOICE', 'BILL', 'NOT_A_FINANCIAL_DOCUMENT'],
+      description: 'Type of financial document detected, or NOT_A_FINANCIAL_DOCUMENT.',
+    },
     merchant: { type: 'string', description: 'Name of the vendor or merchant' },
     transactionDate: { type: 'string', description: 'Date of transaction in YYYY-MM-DD format' },
     currency: { type: 'string', enum: ['INR'], description: 'ISO 4217 Currency code, must be INR' },

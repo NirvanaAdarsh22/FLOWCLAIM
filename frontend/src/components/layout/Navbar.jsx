@@ -10,12 +10,11 @@ import {
   Sparkles,
   User,
   ChevronDown,
-  Layers
 } from 'lucide-react';
 import './Navbar.css';
 
 export default function Navbar() {
-  const { user, role, switchRole, logout } = useAuth();
+  const { user, role, isDemo, switchRole, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
@@ -26,13 +25,17 @@ export default function Navbar() {
   };
 
   const roles = [
-    { key: 'EMPLOYEE', label: 'Employee', desc: 'Submit claims & track status' },
-    { key: 'MANAGER', label: 'Manager', desc: 'Review & approve anomalous claims' },
-    { key: 'FINANCE_ADMIN', label: 'Finance Admin', desc: 'Manage budgets & double-entry ledger' },
-    { key: 'SYSTEM_ADMIN', label: 'System Admin', desc: 'BullMQ pipeline & system health' },
+    { key: 'employee', label: 'Employee', desc: 'Submit claims & track status' },
+    { key: 'manager', label: 'Manager', desc: 'Review & approve anomalous claims' },
+    { key: 'finance_manager', label: 'Finance Admin', desc: 'Manage budgets & double-entry ledger' },
+    { key: 'admin', label: 'System Admin', desc: 'BullMQ pipeline & system health' },
   ];
 
   const currentRoleObj = roles.find((r) => r.key === role) || roles[0];
+
+  const canAccessManager = role === 'manager' || role === 'admin';
+  const canAccessFinance = role === 'finance_manager' || role === 'admin';
+  const canAccessAdmin = role === 'admin';
 
   return (
     <header className="fc-navbar">
@@ -50,85 +53,103 @@ export default function Navbar() {
           </NavLink>
         </div>
 
-        {/* Central Navigation Links */}
+        {/* Central Navigation Links (Strictly filtered by authenticated role) */}
         <nav className="fc-navbar-nav">
           <NavLink
             to="/dashboard"
             className={({ isActive }) =>
-              `fc-nav-item ${isActive && !location.pathname.startsWith('/finance') && !location.pathname.startsWith('/admin') ? 'active' : ''}`
+              `fc-nav-item ${isActive && !location.pathname.startsWith('/manager') && !location.pathname.startsWith('/finance') && !location.pathname.startsWith('/admin') ? 'active' : ''}`
             }
           >
             <FileText size={16} />
             <span>Claims Hub</span>
           </NavLink>
 
-          <NavLink
-            to="/finance"
-            className={({ isActive }) =>
-              `fc-nav-item ${isActive || location.pathname.startsWith('/finance') ? 'active' : ''}`
-            }
-          >
-            <Landmark size={16} />
-            <span>Finance</span>
-          </NavLink>
+          {canAccessManager && (
+            <NavLink
+              to="/manager"
+              className={({ isActive }) =>
+                `fc-nav-item ${isActive || location.pathname.startsWith('/manager') ? 'active' : ''}`
+              }
+            >
+              <CheckSquare size={16} />
+              <span>Manager</span>
+            </NavLink>
+          )}
 
-          <NavLink
-            to="/admin"
-            className={({ isActive }) =>
-              `fc-nav-item ${isActive || location.pathname.startsWith('/admin') ? 'active' : ''}`
-            }
-          >
-            <ShieldAlert size={16} />
-            <span>Admin</span>
-          </NavLink>
+          {canAccessFinance && (
+            <NavLink
+              to="/finance"
+              className={({ isActive }) =>
+                `fc-nav-item ${isActive || location.pathname.startsWith('/finance') ? 'active' : ''}`
+              }
+            >
+              <Landmark size={16} />
+              <span>Finance</span>
+            </NavLink>
+          )}
+
+          {canAccessAdmin && (
+            <NavLink
+              to="/admin"
+              className={({ isActive }) =>
+                `fc-nav-item ${isActive || location.pathname.startsWith('/admin') ? 'active' : ''}`
+              }
+            >
+              <ShieldAlert size={16} />
+              <span>Admin</span>
+            </NavLink>
+          )}
         </nav>
 
-        {/* Right Section: Persona Role Switcher & User Profile */}
+        {/* Right Section: Demo Role Switcher (Demo Mode Only) & User Profile */}
         <div className="fc-navbar-actions">
-          {/* Persona Switcher Pill */}
-          <div className="fc-role-picker-wrapper">
-            <button
-              type="button"
-              className="fc-role-picker-btn"
-              onClick={() => setRoleMenuOpen(!roleMenuOpen)}
-              title="Click to switch simulated user persona"
-            >
-              <span className="fc-role-dot" />
-              <span className="fc-role-label">{currentRoleObj.label}</span>
-              <ChevronDown size={14} className={`fc-role-arrow ${roleMenuOpen ? 'open' : ''}`} />
-            </button>
+          {isDemo && (
+            <div className="fc-role-picker-wrapper">
+              <button
+                type="button"
+                className="fc-role-picker-btn"
+                onClick={() => setRoleMenuOpen(!roleMenuOpen)}
+                title="Demo Mode: Click to switch simulated user persona"
+              >
+                <span className="fc-role-dot" />
+                <span className="fc-role-label">{currentRoleObj.label} (Demo)</span>
+                <ChevronDown size={14} className={`fc-role-arrow ${roleMenuOpen ? 'open' : ''}`} />
+              </button>
 
-            {roleMenuOpen && (
-              <>
-                <div className="fc-role-backdrop" onClick={() => setRoleMenuOpen(false)} />
-                <div className="fc-role-dropdown">
-                  <div className="fc-role-dropdown-header">
-                    <span>SWITCH ACTIVE ROLE</span>
+              {roleMenuOpen && (
+                <>
+                  <div className="fc-role-backdrop" onClick={() => setRoleMenuOpen(false)} />
+                  <div className="fc-role-dropdown">
+                    <div className="fc-role-dropdown-header">
+                      <span>SWITCH DEMO ROLE</span>
+                    </div>
+                    {roles.map((r) => (
+                      <button
+                        key={r.key}
+                        type="button"
+                        className={`fc-role-option ${role === r.key ? 'selected' : ''}`}
+                        onClick={() => {
+                          switchRole(r.key);
+                          setRoleMenuOpen(false);
+                          if (r.key === 'finance_manager') navigate('/finance');
+                          else if (r.key === 'admin') navigate('/admin');
+                          else if (r.key === 'manager') navigate('/manager');
+                          else navigate('/dashboard');
+                        }}
+                      >
+                        <div className="fc-role-option-text">
+                          <div className="fc-role-option-title">{r.label}</div>
+                          <div className="fc-role-option-desc">{r.desc}</div>
+                        </div>
+                        {role === r.key && <span className="fc-role-active-check">✓</span>}
+                      </button>
+                    ))}
                   </div>
-                  {roles.map((r) => (
-                    <button
-                      key={r.key}
-                      type="button"
-                      className={`fc-role-option ${role === r.key ? 'selected' : ''}`}
-                      onClick={() => {
-                        switchRole(r.key);
-                        setRoleMenuOpen(false);
-                        if (r.key === 'FINANCE_ADMIN') navigate('/finance');
-                        else if (r.key === 'SYSTEM_ADMIN') navigate('/admin');
-                        else navigate('/dashboard');
-                      }}
-                    >
-                      <div className="fc-role-option-text">
-                        <div className="fc-role-option-title">{r.label}</div>
-                        <div className="fc-role-option-desc">{r.desc}</div>
-                      </div>
-                      {role === r.key && <span className="fc-role-active-check">✓</span>}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+                </>
+              )}
+            </div>
+          )}
 
           {/* User Profile Pill & Logout */}
           <div className="fc-user-pill">

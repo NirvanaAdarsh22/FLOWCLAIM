@@ -10,7 +10,9 @@ export {
   GeminiUnavailableError,
   MockGeminiClient,
   GoogleGeminiClient,
+  OfflineReceiptAnalyzerClient,
 } from './gemini/client.js';
+export { classifyDocumentOffline, extractReceiptOffline } from './extraction/offlineClassifier.js';
 export {
   createExtractionError,
   isRetryableExtractionCode,

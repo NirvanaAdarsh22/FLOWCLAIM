@@ -10,17 +10,15 @@ import { CLAIM_STATUS } from "../constants/claimStatus.js";
 
 const router = Router();
 
-// Internal auth middleware (allows internal worker requests with token or local requests)
+// Internal auth middleware: strictly requires matching INTERNAL_API_TOKEN
 const internalAuth = (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
   const expectedToken = process.env.INTERNAL_API_TOKEN || "flowclaim-internal-secret-token";
-  
-  if (token && token !== expectedToken) {
-    // If a token was sent, verify it matches
-    // But accept if running in local/test environment
-    if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") {
-      return res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Invalid internal token" } });
-    }
+
+  if (!token || token !== expectedToken) {
+    return res.status(401).json({
+      error: { code: "UNAUTHORIZED", message: "Valid internal API token required" }
+    });
   }
   next();
 };
@@ -44,20 +42,40 @@ router.get("/claims/:id/context", async (req, res) => {
 
     const claimedAmountMinor = claim.amountMinor || Math.round((claim.amount || 0) * 100);
 
+    let employeeRole = "employee";
+    try {
+      if (pool && claim.employeeId) {
+        const roleRes = await pool.query(
+          `SELECT role FROM users WHERE employee_id = $1 LIMIT 1`,
+          [claim.employeeId]
+        );
+        if (roleRes.rows[0]?.role) {
+          employeeRole = roleRes.rows[0].role;
+        }
+      }
+    } catch {
+      // Fallback to employee if Postgres lookup fails
+    }
+
     return res.status(200).json({
       claimId: claim.claimId,
       status: claim.status,
       employeeId: claim.employeeId,
-      employeeRole: "employee",
+      employeeRole,
       category: claim.category,
       amount: claim.amount,
       claimedAmountMinor,
+      merchant: claim.merchant || "",
       currency: claim.currency || "INR",
       businessPurpose: claim.description || "",
       expenseDate: claim.expenseDate,
       receipt: {
         objectKey: claim.receiptUrl || `receipts/${claim.claimId}.jpg`,
-        contentType: "image/jpeg"
+        contentType: (claim.receiptUrl || "").endsWith(".pdf")
+          ? "application/pdf"
+          : (claim.receiptUrl || "").endsWith(".png")
+          ? "image/png"
+          : "image/jpeg"
       }
     });
   } catch (error) {
@@ -93,16 +111,38 @@ router.post("/claims/:id/transitions", async (req, res) => {
       timestamp: new Date()
     });
 
-    // If claim was approved, attempt to record ledger entry if not already set
+    // If claim was approved, attempt to record ledger entry & audit event if not already set
     if (to === CLAIM_STATUS.APPROVED && !claim.ledgerTxId) {
-      claim.ledgerTxId = `TX-${Date.now()}-${claim.claimId}`;
+      const entryId = `TX-${Date.now()}-${claim.claimId}`;
+      claim.ledgerTxId = entryId;
       try {
         if (pool) {
           await pool.query(
-            `INSERT INTO ledger_entries (claim_id, employee_id, amount_minor, category, status, created_at)
-             VALUES ($1, $2, $3, $4, 'COMMITTED', NOW())
+            `INSERT INTO ledger_entries
+              (entry_id, claim_id, employee_id, amount_minor, currency, category, balance_before_minor, balance_after_minor, idempotency_key, occurred_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, NOW())
+             ON CONFLICT (idempotency_key) DO NOTHING`,
+            [
+              entryId,
+              claim.claimId,
+              claim.employeeId,
+              Math.max(1, claim.amountMinor || Math.round((claim.amount || 1) * 100)),
+              claim.currency || "INR",
+              claim.category || "Other",
+              `ledger:${claim.claimId}`
+            ]
+          ).catch(() => {});
+
+          await pool.query(
+            `INSERT INTO audit_events (id, claim_id, actor, action, detail)
+             VALUES ($1, $2, $3, 'LEDGER_COMMITTED', $4)
              ON CONFLICT DO NOTHING`,
-            [claim.claimId, claim.employeeId, claim.amountMinor, claim.category]
+            [
+              `AUD-${Date.now()}-${claim.claimId}`,
+              claim.claimId,
+              actor || "SYSTEM",
+              JSON.stringify({ amountMinor: claim.amountMinor, category: claim.category })
+            ]
           ).catch(() => {});
         }
       } catch {
@@ -243,6 +283,76 @@ router.get("/policies/active", async (req, res) => {
             { path: "claim.category", operator: "NOT_EQUAL", value: "Food" },
             { path: "claim.claimedAmountMinor", operator: "LESS_THAN_OR_EQUAL", value: 250000 } // 2,500 INR
           ]
+        }
+      },
+      {
+        id: "rule-claimed-matches-receipt",
+        name: "Claimed Amount Must Match Receipt",
+        severity: "REVIEW",
+        condition: {
+          path: "derived.claimedMatchesReceipt",
+          operator: "EQUAL",
+          value: true
+        }
+      },
+      {
+        id: "rule-merchant-match",
+        name: "Claimed Merchant Must Match Receipt Vendor",
+        severity: "REVIEW",
+        condition: {
+          path: "derived.merchantMatchesReceipt",
+          operator: "EQUAL",
+          value: true
+        }
+      },
+      {
+        id: "rule-category-match",
+        name: "Claimed Category Must Match Receipt Line Items",
+        severity: "REVIEW",
+        condition: {
+          path: "derived.categoryMatchesReceipt",
+          operator: "EQUAL",
+          value: true
+        }
+      },
+      {
+        id: "rule-receipt-stale-limit",
+        name: "Receipt Age Limit (90 Days)",
+        severity: "REVIEW",
+        condition: {
+          path: "derived.receiptAgeDays",
+          operator: "LESS_THAN_OR_EQUAL",
+          value: 90
+        }
+      },
+      {
+        id: "rule-receipt-future-date",
+        name: "Receipt Date Cannot Be In Future",
+        severity: "BLOCK",
+        condition: {
+          path: "derived.receiptAgeDays",
+          operator: "GREATER_THAN_OR_EQUAL",
+          value: 0
+        }
+      },
+      {
+        id: "rule-hard-expiry",
+        name: "Receipt Hard Expiration (180 Days)",
+        severity: "BLOCK",
+        condition: {
+          path: "derived.receiptAgeDays",
+          operator: "LESS_THAN_OR_EQUAL",
+          value: 180
+        }
+      },
+      {
+        id: "rule-severe-inflation",
+        name: "Severe Claim Inflation Check",
+        severity: "BLOCK",
+        condition: {
+          path: "derived.severeAmountInflation",
+          operator: "EQUAL",
+          value: false
         }
       }
     ]

@@ -6,7 +6,9 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../../components/layout/Navbar.jsx';
+import { normalizeRole } from '../../context/AuthContext.jsx';
 import { adminApi } from '../../services/adminApi.js';
 import {
   ShieldAlert,
@@ -23,7 +25,20 @@ import {
 } from 'lucide-react';
 
 export function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState('users');
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const resolveTabFromPath = (pathname) => {
+    if (pathname.endsWith('/processing')) return 'processing';
+    if (pathname.endsWith('/health')) return 'health';
+    return 'users';
+  };
+
+  const [activeTab, setActiveTab] = useState(() => resolveTabFromPath(location.pathname));
+
+  useEffect(() => {
+    setActiveTab(resolveTabFromPath(location.pathname));
+  }, [location.pathname]);
   const [users, setUsers] = useState([]);
   const [stats, setStats] = useState(null);
   const [health, setHealth] = useState(null);
@@ -128,7 +143,11 @@ export function AdminDashboard() {
             {['users', 'processing', 'health'].map((tab) => (
               <button
                 key={tab}
-                onClick={() => { setActiveTab(tab); setActionMsg(''); }}
+                onClick={() => {
+                  setActiveTab(tab);
+                  setActionMsg('');
+                  navigate(tab === 'users' ? '/admin/users' : `/admin/${tab}`);
+                }}
                 className={`fc-tab-btn ${activeTab === tab ? 'active' : ''}`}
               >
                 {tab === 'processing' ? 'Queue & Processing' : tab}
@@ -175,15 +194,15 @@ export function AdminDashboard() {
                         <td style={{ color: 'var(--fc-text-secondary)' }}>{u.email}</td>
                         <td>
                           <select
-                            value={u.role}
+                            value={normalizeRole(u.role)}
                             onChange={(e) => handleRoleChange(u.id, e.target.value)}
                             className="fc-input"
                             style={{ padding: '4px 8px', fontSize: '13px', width: 'auto' }}
                           >
-                            <option value="EMPLOYEE">EMPLOYEE</option>
-                            <option value="MANAGER">MANAGER</option>
-                            <option value="FINANCE_ADMIN">FINANCE_ADMIN</option>
-                            <option value="SYSTEM_ADMIN">SYSTEM_ADMIN</option>
+                            <option value="employee">Employee</option>
+                            <option value="manager">Manager</option>
+                            <option value="finance_manager">Finance Admin</option>
+                            <option value="admin">System Admin</option>
                           </select>
                         </td>
                         <td>

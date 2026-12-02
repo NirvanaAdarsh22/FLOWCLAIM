@@ -70,13 +70,8 @@ export default function SubmitClaimModal({ isOpen, onClose, onClaimSubmitted }) 
 
       // 1. Upload receipt if attached
       if (file) {
-        try {
-          const uploadRes = await claimsApi.uploadReceipt(file);
-          receiptUrl = uploadRes?.relativeUrl || uploadRes?.receiptUrl || null;
-        } catch (uploadErr) {
-          console.warn('Receipt upload failed, proceeding with local reference:', uploadErr);
-          receiptUrl = filePreview;
-        }
+        const uploadRes = await claimsApi.uploadReceipt(file);
+        receiptUrl = uploadRes?.relativeUrl || uploadRes?.receiptUrl || null;
       }
 
       // 2. Create claim draft
@@ -85,6 +80,7 @@ export default function SubmitClaimModal({ isOpen, onClose, onClaimSubmitted }) 
         expenseDate: formData.date,
         amount: parseFloat(formData.amount),
         currency: formData.currency,
+        merchant: formData.merchant,
         description: `${formData.title ? formData.title + ' | ' : ''}${formData.merchant}: ${formData.description}`,
         receiptUrl,
       });

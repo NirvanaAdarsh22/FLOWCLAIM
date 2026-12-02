@@ -38,7 +38,9 @@ export function createReceiptStorageClient(customConfig = {}) {
       // Support direct HTTP URLs or Express static uploads paths
       if (objectKey.startsWith('http://') || objectKey.startsWith('https://')) {
         try {
-          const res = await fetch(objectKey);
+          const res = await fetch(objectKey, {
+            headers: { Authorization: `Bearer ${config.internalApiToken}` },
+          });
           if (res.ok) {
             const arrayBuffer = await res.arrayBuffer();
             return {
@@ -54,7 +56,9 @@ export function createReceiptStorageClient(customConfig = {}) {
       if (objectKey.startsWith('/uploads/') || objectKey.startsWith('uploads/')) {
         const path = objectKey.startsWith('/') ? objectKey : `/${objectKey}`;
         try {
-          const res = await fetch(`http://localhost:5000${path}`);
+          const res = await fetch(`http://localhost:5000${path}`, {
+            headers: { Authorization: `Bearer ${config.internalApiToken}` },
+          });
           if (res.ok) {
             const arrayBuffer = await res.arrayBuffer();
             return {

@@ -1,18 +1,39 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 import Login from './components/Login';
 import Register from './components/Register';
 import Dashboard from './components/dashboard/Dashboard';
 import ResetPassword from './components/ResetPassword';
 import ForgotPassword from './components/ForgotPassword';
-import FinanceDashboard, { FinanceRoutes } from './pages/FinanceDashboard/index.jsx';
-import AdminDashboard, { AdminRoutes } from './pages/AdminDashboard/index.jsx';
+import FinanceDashboard from './pages/FinanceDashboard/index.jsx';
+import AdminDashboard from './pages/AdminDashboard/index.jsx';
 
-function ProtectedRoute({ children }) {
-  const token = localStorage.getItem('token') || localStorage.getItem('fc_token');
-  return token ? children : <Navigate to="/" replace />;
+function getHomePathForRole(role) {
+  if (role === 'admin') return '/admin';
+  if (role === 'finance_manager') return '/finance';
+  if (role === 'manager') return '/manager';
+  return '/dashboard';
+}
+
+function ProtectedRoute({ children, allowedRoles }) {
+  const { isAuthenticated, role } = useAuth();
+  if (!isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
+  if (allowedRoles && !allowedRoles.includes(role)) {
+    return <Navigate to={getHomePathForRole(role)} replace />;
+  }
+  return children;
+}
+
+function RoleHomeRedirect() {
+  const { isAuthenticated, role } = useAuth();
+  if (!isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
+  return <Navigate to={getHomePathForRole(role)} replace />;
 }
 
 export default function App() {
@@ -26,11 +47,11 @@ export default function App() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password/:token" element={<ResetPassword />} />
 
-          {/* Main Claims Hub & User Dashboard */}
+          {/* Main Claims Hub & Employee/User Dashboard */}
           <Route
             path="/dashboard"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['employee', 'manager', 'finance_manager', 'admin']}>
                 <Dashboard />
               </ProtectedRoute>
             }
@@ -38,15 +59,17 @@ export default function App() {
           <Route
             path="/claims"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['employee', 'manager', 'finance_manager', 'admin']}>
                 <Dashboard />
               </ProtectedRoute>
             }
           />
+
+          {/* Manager Review Queue Route */}
           <Route
             path="/manager"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['manager', 'admin']}>
                 <Dashboard />
               </ProtectedRoute>
             }
@@ -56,7 +79,7 @@ export default function App() {
           <Route
             path="/finance"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['finance_manager', 'admin']}>
                 <FinanceDashboard />
               </ProtectedRoute>
             }
@@ -64,7 +87,7 @@ export default function App() {
           <Route
             path="/finance/budgets"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['finance_manager', 'admin']}>
                 <FinanceDashboard />
               </ProtectedRoute>
             }
@@ -72,7 +95,7 @@ export default function App() {
           <Route
             path="/finance/ledger"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['finance_manager', 'admin']}>
                 <FinanceDashboard />
               </ProtectedRoute>
             }
@@ -80,7 +103,7 @@ export default function App() {
           <Route
             path="/finance/audit"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['finance_manager', 'admin']}>
                 <FinanceDashboard />
               </ProtectedRoute>
             }
@@ -90,7 +113,7 @@ export default function App() {
           <Route
             path="/admin"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['admin']}>
                 <AdminDashboard />
               </ProtectedRoute>
             }
@@ -98,7 +121,7 @@ export default function App() {
           <Route
             path="/admin/users"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['admin']}>
                 <AdminDashboard />
               </ProtectedRoute>
             }
@@ -106,7 +129,7 @@ export default function App() {
           <Route
             path="/admin/processing"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['admin']}>
                 <AdminDashboard />
               </ProtectedRoute>
             }
@@ -114,14 +137,14 @@ export default function App() {
           <Route
             path="/admin/health"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={['admin']}>
                 <AdminDashboard />
               </ProtectedRoute>
             }
           />
 
           {/* Catch-all fallback */}
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<RoleHomeRedirect />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

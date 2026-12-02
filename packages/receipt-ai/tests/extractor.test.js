@@ -170,4 +170,25 @@ describe('Receipt AI: Extractor & Validation Taxonomy', () => {
     assert.equal(res.code, 'IMPOSSIBLE_VALUE');
     assert.equal(res.retryable, false);
   });
+
+  test('rejects non-financial document with NOT_A_FINANCIAL_DOCUMENT', async () => {
+    const client = new MockGeminiClient({
+      defaultFileResponse: JSON.stringify({
+        isFinancialDocument: false,
+        documentType: 'NOT_A_FINANCIAL_DOCUMENT',
+        reason: 'Image is a photo of a dog, not a financial document.',
+      }),
+    });
+    const extractor = createReceiptExtractor({ client });
+
+    const res = await extractor.extract({
+      claimId: 'claim-random-dog-photo',
+      bytes: dummyBytes,
+      contentType: 'image/jpeg',
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'NOT_A_FINANCIAL_DOCUMENT');
+    assert.equal(res.retryable, false);
+  });
 });
