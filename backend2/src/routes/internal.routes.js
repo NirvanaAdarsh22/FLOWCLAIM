@@ -101,6 +101,16 @@ router.post("/claims/:id/transitions", async (req, res) => {
       return res.status(404).json({ error: { code: "CLAIM_NOT_FOUND", message: `Claim ${id} not found` } });
     }
 
+    if (!transitionKey || !from || !to) {
+      return res.status(400).json({ error: { code: "INVALID_TRANSITION", message: "from, to and transitionKey are required" } });
+    }
+    if (claim.transitions.some(t => t.transitionKey === transitionKey)) {
+      return res.status(200).json({ success: true, claimId: claim.claimId, status: claim.status, applied: false });
+    }
+    if (claim.status !== from) {
+      return res.status(409).json({ error: { code: "ILLEGAL_TRANSITION", message: "Claim status does not match transition source" } });
+    }
+
     claim.status = to;
     claim.transitions.push({
       from,
