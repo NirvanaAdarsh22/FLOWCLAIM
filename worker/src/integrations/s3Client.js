@@ -35,59 +35,21 @@ export function createReceiptStorageClient(customConfig = {}) {
         };
       }
 
-      // Support direct HTTP URLs or Express static uploads paths
-      if (objectKey.startsWith('http://') || objectKey.startsWith('https://')) {
-        try {
-          const res = await fetch(objectKey, {
-            headers: { Authorization: `Bearer ${config.internalApiToken}` },
-          });
-          if (res.ok) {
-            const arrayBuffer = await res.arrayBuffer();
-            return {
-              bytes: new Uint8Array(arrayBuffer),
-              contentType: res.headers.get('content-type') || 'image/jpeg',
-            };
-          }
-        } catch {
-          // fallback to S3 endpoint resolution
-        }
+      // Only the configured backend may receive the internal token.
+      const backend = new URL(customConfig.internalApiUrl || config.internalApiUrl);
+      const receipt = new URL(objectKey, backend.origin);
+      if (receipt.origin !== backend.origin || !receipt.pathname.startsWith('/uploads/receipts/')) {
+        throw new Error('Receipt is not on the trusted backend; configure authenticated object storage');
       }
-
-      if (objectKey.startsWith('/uploads/') || objectKey.startsWith('uploads/')) {
-        const path = objectKey.startsWith('/') ? objectKey : `/${objectKey}`;
-        try {
-          const res = await fetch(`http://localhost:5000${path}`, {
-            headers: { Authorization: `Bearer ${config.internalApiToken}` },
-          });
-          if (res.ok) {
-            const arrayBuffer = await res.arrayBuffer();
-            return {
-              bytes: new Uint8Array(arrayBuffer),
-              contentType: res.headers.get('content-type') || 'image/jpeg',
-            };
-          }
-        } catch {
-          // fallback
-        }
-      }
-
-      const endpoint = s3Config.endpoint.replace(/\/$/, '');
-      const bucket = s3Config.bucket;
-      const url = s3Config.forcePathStyle
-        ? `${endpoint}/${bucket}/${encodeURIComponent(objectKey)}`
-        : `https://${bucket}.${endpoint.replace(/^https?:\/\//, '')}/${encodeURIComponent(objectKey)}`;
-
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`Failed to fetch receipt object '${objectKey}' from S3: HTTP ${res.status}`);
-      }
-
-      const arrayBuffer = await res.arrayBuffer();
-      const contentType = res.headers.get('content-type') || 'application/octet-stream';
-
+      const res = await fetch(receipt, {
+        headers: { Authorization: `Bearer ${customConfig.internalApiToken || config.internalApiToken}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error(`Receipt retrieval failed: HTTP ${res.status}`);
       return {
-        bytes: new Uint8Array(arrayBuffer),
-        contentType,
+        bytes: new Uint8Array(await res.arrayBuffer()),
+        contentType: res.headers.get('content-type') || 'application/octet-stream',
       };
     },
   };

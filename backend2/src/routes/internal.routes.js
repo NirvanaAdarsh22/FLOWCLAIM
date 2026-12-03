@@ -13,9 +13,9 @@ const router = Router();
 // Internal auth middleware: strictly requires matching INTERNAL_API_TOKEN
 const internalAuth = (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
-  const expectedToken = process.env.INTERNAL_API_TOKEN || "flowclaim-internal-secret-token";
+  const expectedToken = process.env.INTERNAL_API_TOKEN;
 
-  if (!token || token !== expectedToken) {
+  if (!expectedToken || expectedToken.length < 32 || !token || token !== expectedToken) {
     return res.status(401).json({
       error: { code: "UNAUTHORIZED", message: "Valid internal API token required" }
     });

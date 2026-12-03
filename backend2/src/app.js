@@ -13,15 +13,21 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
-app.use(cors());
+app.use(cors({
+  origin(origin, cb) {
+    const allowed = [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS || "").split(",")].filter(Boolean).map(v => v.trim().replace(/\/$/, ""));
+    if (process.env.NODE_ENV !== "production") allowed.push("http://localhost:5173");
+    cb(null, !origin || allowed.includes(origin));
+  }
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Protect uploaded receipt files: require internal worker token or authenticated owner/reviewer
 const uploadsGuard = async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
-  const expectedInternalToken = process.env.INTERNAL_API_TOKEN || "flowclaim-internal-secret-token";
-  if (token && token === expectedInternalToken) {
+  const expectedInternalToken = process.env.INTERNAL_API_TOKEN;
+  if (expectedInternalToken && expectedInternalToken.length >= 32 && token === expectedInternalToken) {
     return next();
   }
 
