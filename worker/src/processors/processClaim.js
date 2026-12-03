@@ -40,7 +40,7 @@ export function createProcessClaimProcessor(dependencies) {
       throw new Error(`Claim '${claimId}' not found in backend`);
     }
 
-    if (['APPROVED', 'REJECTED', 'PROCESSING_FAILED'].includes(context.status)) {
+    if (!['QUEUED','SCREENING','PARSING','POLICY_CHECK','ANOMALY_CHECK','FINANCIAL_CHECK'].includes(context.status) || context.managerDecision?.decision === 'APPROVE') {
       return { claimId, status: context.status, skipped: true };
     }
 
@@ -56,7 +56,7 @@ export function createProcessClaimProcessor(dependencies) {
     }
 
     const receiptObj = await storage.getObject(context.receipt.objectKey);
-    const fraudScreen = await fraudEngine.screen({
+    const fraudScreen = context.stageResults?.fraud?.screen || await fraudEngine.screen({
       claimId,
       bytes: receiptObj.bytes,
       contentType: receiptObj.contentType || context.receipt.contentType,
@@ -73,7 +73,7 @@ export function createProcessClaimProcessor(dependencies) {
       actor: 'SYSTEM',
     });
 
-    const extractionResult = await receiptAi.extract({
+    const extractionResult = context.stageResults?.extraction?.ok ? context.stageResults.extraction : await receiptAi.extract({
       claimId,
       bytes: receiptObj.bytes,
       contentType: receiptObj.contentType || context.receipt.contentType,
@@ -87,7 +87,7 @@ export function createProcessClaimProcessor(dependencies) {
         throw new Error(`Retryable extraction failure: ${extractionResult.message}`);
       }
       const isNonDoc = extractionResult.code === 'NOT_A_FINANCIAL_DOCUMENT';
-      const targetStatus = isNonDoc ? 'REJECTED' : 'NEEDS_REVIEW';
+      const targetStatus = 'NEEDS_REVIEW';
       await claimState.transition({
         claimId,
         from: 'PARSING',
@@ -146,7 +146,8 @@ export function createProcessClaimProcessor(dependencies) {
       evaluatedAt: new Date().toISOString(),
     };
 
-    if (policyEngine?.evaluatePolicy) {
+    if (context.stageResults?.policy) { policyResult = context.stageResults.policy; }
+    else if (policyEngine?.evaluatePolicy) {
       const activePolicy = await claimState.getActivePolicy();
       policyResult = policyEngine.evaluatePolicy({
         policy: activePolicy,
@@ -211,7 +212,8 @@ export function createProcessClaimProcessor(dependencies) {
       scoredAt: new Date().toISOString(),
     };
 
-    if (anomalyEngine?.score) {
+    if (context.stageResults?.anomaly) { anomalyResult = context.stageResults.anomaly; }
+    else if (anomalyEngine?.score) {
       const history = await claimState.getApprovedExpenses({
         category: context.category,
         limit: 100,

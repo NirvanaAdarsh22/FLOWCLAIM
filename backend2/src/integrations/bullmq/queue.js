@@ -21,9 +21,10 @@ export const getClaimQueue = () => {
   if (!claimQueueInstance) {
     try {
       queueConnection = new Redis(env.REDIS_URL, {
-        maxRetriesPerRequest: null,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
         enableReadyCheck: false,
-        lazyConnect: true,
+        lazyConnect: false,
         connectTimeout: 3000
       });
       queueConnection.on("error", (err) => {
@@ -50,10 +51,11 @@ export const enqueueClaim = async (claimId, correlationId = `corr-${Date.now()}`
   try {
     const queue = getClaimQueue();
     if (queue) {
+      await queue.waitUntilReady();
       const job = await queue.add(
         "process-claim",
         { claimId, correlationId },
-        { attempts: 3, backoff: { type: "exponential", delay: 1000 } }
+        { jobId: `process-${claimId}`, attempts: 3, backoff: { type: "exponential", delay: 1000 }, removeOnComplete: { age: 86400 }, removeOnFail: false }
       );
       console.log(`[BullMQ] Enqueued claim ${claimId} with job id: ${job.id}`);
       return job;
@@ -91,3 +93,10 @@ export default {
   enqueueClaim,
   enqueueManagerApproval
 };
+
+export async function retryClaimJob(claimId) {
+  const queue = getClaimQueue();
+  const job = await queue?.getJob(`process-${claimId}`);
+  if (job && await job.getState() === "failed") { await job.retry(); return job; }
+  return enqueueClaim(claimId);
+}

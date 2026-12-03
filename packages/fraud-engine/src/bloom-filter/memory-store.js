@@ -32,7 +32,7 @@ export function createMemoryFingerprintStore() {
     },
 
     async setClaimIdBySha256(sha256, claimId) {
-      shaMap.set(sha256, claimId);
+      if (!shaMap.has(sha256)) shaMap.set(sha256, claimId);
     },
 
     async addDhash(claimId, dhashHex) {

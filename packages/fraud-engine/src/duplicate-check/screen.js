@@ -36,7 +36,8 @@ export function createScreenFunction(store, config = {}) {
     const bloomPositive = await store.bloomHasSha256(sha256);
     let exactDuplicateOf = null;
 
-    if (bloomPositive) {
+    await store.setClaimIdBySha256(sha256, claimId);
+    {
       const matchClaimId = await store.getClaimIdBySha256(sha256);
       if (matchClaimId && matchClaimId !== claimId) {
         exactDuplicateOf = matchClaimId;

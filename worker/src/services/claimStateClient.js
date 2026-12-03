@@ -28,7 +28,7 @@ export function createClaimStateClient(customConfig = {}) {
       ...(options.headers || {}),
     };
 
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetch(url, { ...options, headers, redirect:"error", signal:AbortSignal.timeout(20000) });
 
     if (res.status === 204) {
       return null;
@@ -48,6 +48,7 @@ export function createClaimStateClient(customConfig = {}) {
   }
 
   return {
+    async reconcile() { return request("/reconcile", { method:"POST" }); },
     async commitFinancial(claimId) {
       return request(`/claims/${encodeURIComponent(claimId)}/financial-commit`, { method: "POST" });
     },

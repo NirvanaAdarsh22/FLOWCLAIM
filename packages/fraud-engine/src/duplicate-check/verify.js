@@ -64,7 +64,7 @@ export function createVerifyFunction() {
           // If lookup fails, treat as unverified candidate
         }
 
-        if (!candidateExt) continue;
+        if (!candidateExt) { finalVerdict = 'NEEDS_REVIEW'; matchedClaimId = candidate.claimId; continue; }
 
         const candidateNormMerchant = normalizeMerchant(candidateExt.merchant);
         const candidateNormDate = normalizeDate(candidateExt.transactionDate);

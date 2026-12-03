@@ -17,7 +17,7 @@ export function createReceiptAiAdapter(options = {}) {
   const client = options.client || (
     process.env.GEMINI_API_KEY && realReceiptAi?.GoogleGeminiClient
       ? new realReceiptAi.GoogleGeminiClient({ apiKey: process.env.GEMINI_API_KEY })
-      : (realReceiptAi?.OfflineReceiptAnalyzerClient ? new realReceiptAi.OfflineReceiptAnalyzerClient() : null)
+      : null
   );
 
   return {
@@ -29,19 +29,6 @@ export function createReceiptAiAdapter(options = {}) {
       if (realReceiptAi?.createReceiptExtractor && client) {
         const extractor = realReceiptAi.createReceiptExtractor({ client, config: options.config || {} });
         return extractor.extract({ claimId, bytes, contentType, fileName });
-      }
-
-      // If no AI client available, classify document offline
-      if (realReceiptAi?.classifyDocumentOffline) {
-        const classification = realReceiptAi.classifyDocumentOffline({ bytes, contentType, fileName });
-        if (!classification.isFinancialDocument) {
-          return {
-            ok: false,
-            code: 'NOT_A_FINANCIAL_DOCUMENT',
-            message: classification.reason || 'Uploaded file is not a valid receipt or financial invoice',
-            retryable: false,
-          };
-        }
       }
 
       return { ok: false, code: 'EXTRACTION_UNAVAILABLE', message: 'Receipt extraction could not be verified; manual review required', retryable: false };

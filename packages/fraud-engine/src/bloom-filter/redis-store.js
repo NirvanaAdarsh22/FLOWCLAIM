@@ -30,7 +30,7 @@ export function createRedisFingerprintStore(redisClient, options = {}) {
     async bloomHasSha256(sha256) {
       if (hasBloomModule) {
         try {
-          const res = await redisClient.sendCommand(['BF.EXISTS', bloomKey, sha256]);
+          const res = await redisClient.call('BF.EXISTS', bloomKey, sha256);
           return res === 1 || res === '1';
         } catch (err) {
           if (err.message && (err.message.includes('unknown command') || err.message.includes('ERR'))) {
@@ -50,7 +50,7 @@ export function createRedisFingerprintStore(redisClient, options = {}) {
     async bloomAddSha256(sha256) {
       if (hasBloomModule) {
         try {
-          await redisClient.sendCommand(['BF.ADD', bloomKey, sha256]);
+          await redisClient.call('BF.ADD', bloomKey, sha256);
           return;
         } catch (err) {
           if (err.message && (err.message.includes('unknown command') || err.message.includes('ERR'))) {
@@ -71,7 +71,7 @@ export function createRedisFingerprintStore(redisClient, options = {}) {
     },
 
     async setClaimIdBySha256(sha256, claimId) {
-      await redisClient.hset(shaKey, sha256, claimId);
+      await redisClient.hsetnx(shaKey, sha256, claimId);
     },
 
     async addDhash(claimId, dhashHex) {

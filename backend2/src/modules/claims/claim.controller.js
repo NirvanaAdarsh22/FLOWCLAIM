@@ -8,49 +8,9 @@ import { CLAIM_STATUS } from "../../constants/claimStatus.js";
 import pool from "../../config/postgresql.js";
 import { createLedger } from "../../../../packages/ledger/src/index.js";
 const ledger = createLedger({ pool });
-import { enqueueClaim, enqueueManagerApproval } from "../../integrations/bullmq/queue.js";
-import { computeDHash, hammingDistance } from "../../../../packages/fraud-engine/src/index.js";
-import { classifyDocumentOffline, extractReceiptOffline } from "../../../../packages/receipt-ai/src/index.js";
+import { enqueueClaim } from "../../integrations/bullmq/queue.js";
+import { computeDHash } from "../../../../packages/fraud-engine/src/index.js";
 
-/**
- * Best-effort PostgreSQL ledger & audit trail writer when a claim is approved.
- */
-const recordLedgerAndAudit = async (claim, actor, action = "LEDGER_COMMITTED", commitLedger = true) => {
-  try {
-    if (!pool || !claim) return;
-    const entryId = claim.ledgerTxId || `TX-${Date.now()}-${claim.claimId}`;
-    const amountMinor = Math.max(1, claim.amountMinor || Math.round((claim.amount || 1) * 100));
-
-    if (commitLedger) {
-      await pool.query(
-        `INSERT INTO ledger_entries
-          (entry_id, claim_id, employee_id, amount_minor, currency, category, balance_before_minor, balance_after_minor, idempotency_key, occurred_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, NOW())
-         ON CONFLICT (idempotency_key) DO NOTHING`,
-        [entryId, claim.claimId, claim.employeeId, amountMinor, claim.currency || "INR", claim.category || "Other", `ledger:${claim.claimId}`]
-      ).catch(() => {});
-    }
-
-    await pool.query(
-      `INSERT INTO audit_events (id, claim_id, actor, action, detail)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT DO NOTHING`,
-      [
-        `AUD-${Date.now()}-${claim.claimId}`,
-        claim.claimId,
-        actor || "SYSTEM",
-        action,
-        JSON.stringify({ amountMinor, category: claim.category })
-      ]
-    ).catch(() => {});
-  } catch {
-    // Non-blocking fallback
-  }
-};
-
-/**
- * Helper to compute dHash for a local receipt file if available.
- */
 const tryComputeFileFingerprint = async (receiptUrl, employeeId) => {
   const key = receiptKey(receiptUrl);
   if (!key) return null;
@@ -192,225 +152,23 @@ export const submitClaim = async (req, res) => {
       });
     }
 
-    // 1. Ensure receipt fingerprint is generated
-    if (!claim.receiptFingerprint && claim.receiptUrl) {
-      claim.receiptFingerprint = await tryComputeFileFingerprint(claim.receiptUrl, claim.employeeId);
+    const from = claim.status;
+    const now = Date.now();
+    const date = claim.expenseDate.getTime();
+    const policy = validateClaimPolicy(claim);
+    const hardReject = date > now || date < now - 180 * 86400000 || claim.amountMinor > 10000000;
+    const hasReceipt = Boolean(claim.receiptUrl && await Receipt.exists({key:receiptKey(claim.receiptUrl),employeeId:claim.employeeId}));
+    const status = hardReject ? "REJECTED" : !hasReceipt || !policy.isCompliant || claim.amount > 15000 ? "NEEDS_REVIEW" : "QUEUED";
+    const updated = await Claim.findOneAndUpdate({ _id: claim._id, status: from }, {
+      $set: { status, policyViolations: policy.violations },
+      $push: { transitions: { from, to: status, transitionKey: `claim:${claim.claimId}:submit:${randomBytes(8).toString("hex")}`, actor: req.user.employeeId, timestamp: new Date() } }
+    }, { new:true, runValidators:true });
+    if (!updated) return res.status(409).json({success:false,message:"Claim already submitted"});
+    if (status === "QUEUED") {
+      const job = await enqueueClaim(claim.claimId);
+      if (!job) return res.status(202).json({success:true,message:"Claim saved; queue dispatch pending recovery",claim:updated});
     }
-
-    // 1.5 Document classification, extraction & 3-way reconciliation
-    let isFinancialDoc = true;
-    let docReason = "";
-    let extractedReceipt = null;
-
-    if (claim.receiptUrl) {
-      try {
-        const stored = await Receipt.findOne({ key: receiptKey(claim.receiptUrl), employeeId: claim.employeeId }).select("+bytes");
-        if (stored) {
-          const bytes = stored.bytes;
-          const fileName = stored.key;
-          const contentType = stored.contentType;
-
-          const extractionRes = extractReceiptOffline({ bytes, contentType, fileName });
-          if (!extractionRes.ok) {
-            isFinancialDoc = false;
-            docReason = extractionRes.message || "No financial transaction details, line items, or totals found in document.";
-          } else {
-            extractedReceipt = extractionRes.data;
-            claim.verifiedReceipt = extractedReceipt;
-            claim.stageResults = {
-              ...(claim.stageResults || {}),
-              extraction: extractedReceipt,
-            };
-          }
-        }
-      } catch (docErr) {
-        console.warn("Document classification warning:", docErr.message);
-      }
-    }
-
-    // 2. Deterministic policy check
-    const policyResult = validateClaimPolicy({
-      amount: claim.amount,
-      category: claim.category,
-      expenseDate: claim.expenseDate,
-      receiptUrl: claim.receiptUrl
-    });
-    claim.policyViolations = [...policyResult.violations];
-
-    if (!isFinancialDoc && docReason) {
-      claim.policyViolations.push(docReason);
-    }
-
-    // 2.5 Three-Way Entity Matching & Discrepancy Checks
-    let isSevereInflation = false;
-    let severeInflationReason = "";
-
-    if (isFinancialDoc && extractedReceipt) {
-      const claimedPaise = claim.amountMinor || Math.round(claim.amount * 100);
-      const receiptPaise = extractedReceipt.totalMinor;
-
-      // 1. Money Match
-      if (typeof receiptPaise === "number" && receiptPaise > 0) {
-        if (claimedPaise > 2 * receiptPaise) {
-          isSevereInflation = true;
-          severeInflationReason = `REJECTED: Severe amount inflation detected. Claimed ₹${(claimedPaise / 100).toFixed(2)} exceeds verified receipt total ${(receiptPaise / 100).toFixed(2)} by more than 200%.`;
-        } else if (Math.abs(claimedPaise - receiptPaise) > 100) {
-          claim.policyViolations.push(
-            `Amount mismatch: Claimed ₹${(claimedPaise / 100).toFixed(2)} does not match verified receipt total ${(receiptPaise / 100).toFixed(2)}`
-          );
-        }
-      }
-
-      // 2. Vendor / Merchant Match
-      const claimMerchant = (claim.merchant || "").trim().toLowerCase();
-      const receiptMerchant = (extractedReceipt.merchant || "").trim().toLowerCase();
-      if (
-        claimMerchant &&
-        receiptMerchant &&
-        !claimMerchant.includes(receiptMerchant) &&
-        !receiptMerchant.includes(claimMerchant)
-      ) {
-        claim.policyViolations.push(
-          `Vendor mismatch: Claimed merchant '${claim.merchant}' does not match receipt vendor '${extractedReceipt.merchant}'`
-        );
-      }
-
-      // 3. Category / Reason Match
-      const claimCategory = (claim.category || "").trim().toLowerCase();
-      const detectedCat = (extractedReceipt.detectedCategory || "").trim().toLowerCase();
-      const lineItemDesc = Array.isArray(extractedReceipt.lineItems)
-        ? extractedReceipt.lineItems.map((li) => li.description).join(", ")
-        : "";
-      const fullReceiptContext = `${receiptMerchant} ${lineItemDesc} ${detectedCat}`.toLowerCase();
-
-      if (claimCategory === "food") {
-        const nonFoodTokens = ["repair", "cable", "pedal", "labor", "hardware", "flight", "petrol", "hotel stay"];
-        if (nonFoodTokens.some((t) => fullReceiptContext.includes(t))) {
-          claim.policyViolations.push(
-            `Category mismatch: Claimed category 'Food' conflicts with receipt items ('${lineItemDesc || receiptMerchant}')`
-          );
-        }
-      } else if (claimCategory === "travel") {
-        const nonTravelTokens = ["pizza", "burger", "groceries", "printer paper", "cable"];
-        if (nonTravelTokens.some((t) => fullReceiptContext.includes(t))) {
-          claim.policyViolations.push(
-            `Category mismatch: Claimed category 'Travel' conflicts with receipt items ('${lineItemDesc || receiptMerchant}')`
-          );
-        }
-      }
-    }
-
-    // 3. Fraud / Duplicate Check against prior claims in DB
-    const priorClaims = await Claim.find({
-      claimId: { $ne: claim.claimId },
-      status: { $in: [CLAIM_STATUS.APPROVED, CLAIM_STATUS.QUEUED, CLAIM_STATUS.SUBMITTED, CLAIM_STATUS.POSSIBLE_DUPLICATE, CLAIM_STATUS.NEEDS_REVIEW, "Approved", "Submitted"] }
-    }).lean();
-
-    let duplicateDetected = false;
-    let duplicateReason = "";
-
-    for (const prior of priorClaims) {
-      // Check 1: Image Perceptual Hash match (Hamming distance <= 5)
-      if (claim.receiptFingerprint && prior.receiptFingerprint) {
-        try {
-          const dist = hammingDistance(claim.receiptFingerprint, prior.receiptFingerprint);
-          if (dist <= 5) {
-            duplicateDetected = true;
-            duplicateReason = `Duplicate receipt image detected (Hamming distance ${dist} matches claim ${prior.claimId})`;
-            break;
-          }
-        } catch {}
-      }
-
-      // Check 2: Same employee, same category, same amount, and same expense date
-      const isSameAmount = Math.abs((claim.amountMinor || claim.amount * 100) - (prior.amountMinor || prior.amount * 100)) < 1;
-      const isSameDate = new Date(claim.expenseDate).toDateString() === new Date(prior.expenseDate).toDateString();
-      if (prior.employeeId === claim.employeeId && prior.category === claim.category && isSameAmount && isSameDate) {
-        duplicateDetected = true;
-        duplicateReason = `Duplicate expense details detected (Same date, amount, category matches claim ${prior.claimId})`;
-        break;
-      }
-    }
-
-    // 4. Status determination
-    const fromStatus = claim.status;
-    let nextStatus = CLAIM_STATUS.QUEUED;
-
-    // Hard Auto-Rejections (Manager does NOT need to review these)
-    const now = new Date();
-    const expenseDateObj = new Date(claim.expenseDate);
-    const isFutureDate = expenseDateObj > now;
-    const isHardExpired = expenseDateObj < new Date(now.getTime() - 180 * 24 * 60 * 60 * 1000);
-
-    let isAutoRejected = false;
-    let rejectionReason = "";
-
-    if (!isFinancialDoc) {
-      isAutoRejected = true;
-      rejectionReason = `REJECTED: Uploaded file is not recognized as a financial receipt or invoice. ${docReason}`;
-    } else if (isFutureDate) {
-      isAutoRejected = true;
-      rejectionReason = "REJECTED: Expense date cannot be in the future.";
-    } else if (isHardExpired) {
-      isAutoRejected = true;
-      rejectionReason = "REJECTED: Expense is older than 180 days and has expired.";
-    } else if (isSevereInflation) {
-      isAutoRejected = true;
-      rejectionReason = severeInflationReason;
-    }
-
-    if (isAutoRejected) {
-      nextStatus = CLAIM_STATUS.REJECTED;
-    } else if (duplicateDetected) {
-      nextStatus = CLAIM_STATUS.POSSIBLE_DUPLICATE;
-    } else if (claim.policyViolations.length > 0 || !policyResult.isCompliant || claim.amount > 15000) {
-      nextStatus = CLAIM_STATUS.NEEDS_REVIEW;
-    } else {
-      nextStatus = CLAIM_STATUS.NEEDS_REVIEW;
-    }
-
-    const transitionReason = isAutoRejected
-      ? rejectionReason
-      : duplicateDetected
-      ? duplicateReason
-      : nextStatus === CLAIM_STATUS.APPROVED
-      ? "Claim verified and auto-approved under policy threshold"
-      : "Claim submitted and placed in verification queue";
-
-    claim.status = nextStatus;
-    claim.transitions.push({
-      from: fromStatus,
-      to: nextStatus,
-      transitionKey: `claim:${claim.claimId}:transition:${fromStatus}-${nextStatus}`,
-      reason: transitionReason,
-      actor: req.user.employeeId,
-      timestamp: new Date()
-    });
-
-    await claim.save();
-
-    if (nextStatus === CLAIM_STATUS.APPROVED) {
-      await recordLedgerAndAudit(claim, "SYSTEM", "AUTO_APPROVED_LEDGER_COMMIT");
-    }
-
-    // 5. Enqueue claim to BullMQ background worker for multi-stage verification
-    try {
-      await enqueueClaim(claim.claimId);
-    } catch (queueErr) {
-      console.warn("Could not enqueue to BullMQ:", queueErr.message);
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: isAutoRejected
-        ? rejectionReason
-        : duplicateDetected
-        ? "Warning: Possible duplicate claim detected. Flagged for manager review."
-        : nextStatus === CLAIM_STATUS.APPROVED
-        ? "Claim verified and approved."
-        : "Claim submitted and placed in manager review queue.",
-      claim
-    });
+    return res.json({success:true,message:status === "QUEUED" ? "Claim queued for verification" : status === "NEEDS_REVIEW" ? "Claim requires manual review" : "Claim rejected by policy",claim:updated});
   } catch (error) {
     console.error("Submit claim error:", error.message);
     return res.status(500).json({
@@ -479,8 +237,6 @@ export const managerDecision = async (req, res) => {
     const reviewableStatuses = [
       CLAIM_STATUS.NEEDS_REVIEW,
       CLAIM_STATUS.POSSIBLE_DUPLICATE,
-      CLAIM_STATUS.QUEUED,
-      CLAIM_STATUS.SUBMITTED,
       "Pending Manager Approval",
       "PENDING_MANAGER",
       "Submitted"
@@ -539,26 +295,11 @@ export const managerDecision = async (req, res) => {
     const rejected = await Claim.findOneAndUpdate({ _id: claim._id, status: fromStatus }, { $set: { status: toStatus, managerDecision: claim.managerDecision }, $push: { transitions: claim.transitions[claim.transitions.length - 1] } }, { new: true, runValidators: true });
     if (!rejected) return res.status(409).json({ success: false, message: "Claim already being decided" });
 
-    if (normalizedAction === "APPROVE") {
-      await recordLedgerAndAudit(claim, req.user.employeeId, "MANAGER_APPROVED_LEDGER_COMMIT", true);
-    } else {
-      await recordLedgerAndAudit(claim, req.user.employeeId, "MANAGER_REJECTED", false);
-    }
-
-    // Enqueue manager approval job to BullMQ for asynchronous reconciliation
-    try {
-      await enqueueManagerApproval({
-        claimId: claim.claimId,
-        managerId: req.user.employeeId,
-        action: normalizedAction,
-        reason: notes
-      });
-    } catch {}
-
+    await ledger.appendAudit({claimId:claim.claimId,actor:req.user.employeeId,action:"MANAGER_REJECTED",detail:{notes:notes || ""}});
     return res.status(200).json({
       success: true,
       message: `Claim successfully ${normalizedAction === "APPROVE" ? "approved" : "rejected"}.`,
-      claim
+      claim: rejected
     });
   } catch (error) {
     console.error("Manager decision error:", error.message);

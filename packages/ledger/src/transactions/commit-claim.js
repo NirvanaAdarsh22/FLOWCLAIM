@@ -35,16 +35,19 @@ export async function commitClaim(pool, input) {
   try {
     await client.query('BEGIN');
 
+    // Serialize all attempts for the same claim before checking ledger history.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [claimId]);
     // 1. Idempotency Check: if this claim has already been committed, return ALREADY_COMMITTED
     const existingEntryRes = await client.query(
-      `SELECT entry_id, balance_before_minor, balance_after_minor 
+      `SELECT entry_id, balance_before_minor, balance_after_minor, idempotency_key, employee_id, amount_minor 
        FROM ledger_entries 
-       WHERE idempotency_key = $1`,
-      [idempotencyKey]
+       WHERE idempotency_key = $1 OR claim_id = $2`,
+      [idempotencyKey, claimId]
     );
 
     if (existingEntryRes.rows.length > 0) {
       const entry = existingEntryRes.rows[0];
+      if (entry.idempotency_key !== idempotencyKey || entry.employee_id !== employeeId || toSafeInteger(entry.amount_minor) !== safeAmount) throw new Error('Existing ledger entry requires reconciliation');
       await client.query('COMMIT');
       return {
         status: 'ALREADY_COMMITTED',

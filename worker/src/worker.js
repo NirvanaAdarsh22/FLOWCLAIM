@@ -3,13 +3,11 @@
  * Main entry point for the BullMQ background worker daemon.
  */
 
-import { Worker } from 'bullmq';
-import { Redis } from 'ioredis';
 import { config } from './config/index.js';
 import { QUEUE_NAME, JOB_NAMES } from './queues/claimQueue.js';
 import { createClaimStateClient } from './services/claimStateClient.js';
 import { createReceiptStorageClient } from './integrations/s3Client.js';
-import { createFraudEngine, createMemoryFingerprintStore, createRedisFingerprintStore } from '@flowclaim/fraud-engine';
+import { createFraudEngine, createMemoryFingerprintStore, createRedisFingerprintStore } from '../../packages/fraud-engine/src/index.js';
 import { createReceiptAiAdapter } from './services/stageAdapters.js';
 import { createProcessClaimProcessor } from './processors/processClaim.js';
 import { createCommitManagerApprovalProcessor } from './processors/commitManagerApproval.js';
@@ -18,24 +16,15 @@ import * as policyEngine from '../../packages/policy-engine/src/index.js';
 import * as receiptAiPackage from '../../packages/receipt-ai/src/index.js';
 import { createAnomalyEngine } from '../../packages/anomaly-engine/src/index.js';
 
-async function bootstrap() {
+async function bootstrap(deps = {}) {
+  const Worker = deps.Worker || (await import('bullmq')).Worker;
+  const Redis = deps.Redis || (await import('ioredis')).default;
+  if (config.internalApiToken.length < 32) throw new Error('Strong INTERNAL_API_TOKEN required');
   console.log(`[FlowClaim Worker] Initializing on queue '${QUEUE_NAME}' (env: ${config.env})...`);
 
-  // 1. Initialize Redis connection
-  let redisConnection;
-  try {
-    redisConnection = new Redis(config.redisUrl, {
-      maxRetriesPerRequest: null,
-      enableReadyCheck: false,
-    });
-  } catch (err) {
-    console.warn(`[FlowClaim Worker] Could not connect to Redis at ${config.redisUrl}, running in offline mode.`);
-  }
-
-  // 2. Setup FingerprintStore (Redis or in-memory fallback)
-  const fingerprintStore = redisConnection
-    ? createRedisFingerprintStore(redisConnection)
-    : createMemoryFingerprintStore();
+  const redisConnection = new Redis(config.redisUrl, { maxRetriesPerRequest: null, enableReadyCheck: false });
+  redisConnection.on('error', () => console.error('[Worker] Redis connection unavailable'));
+  const fingerprintStore = createRedisFingerprintStore(redisConnection);
 
   const fraudEngine = createFraudEngine({
     store: fingerprintStore,
@@ -66,9 +55,7 @@ async function bootstrap() {
     ledger,
   });
 
-  const reconciliationService = createReconciliationService({
-    claimState,
-  });
+  const reconciliationService = { reconcile: () => claimState.reconcile() };
 
   // 4. Router function for BullMQ jobs
   async function jobRouter(job) {
@@ -96,18 +83,28 @@ async function bootstrap() {
     concurrency: config.worker.concurrency,
   });
 
+  worker.on('error', () => console.error('[Worker] Queue unavailable'));
+  await worker.waitUntilReady();
+  const heartbeat = async () => {
+    await redisConnection.set('flowclaim:worker:heartbeat', new Date().toISOString(), 'EX', 90);
+    await claimState.reconcile();
+  };
+  const runHeartbeat = () => heartbeat().catch(() => console.warn('[Worker] Heartbeat or recovery unavailable'));
+  await runHeartbeat();
+  const timer = setInterval(runHeartbeat, 30000);
+  timer.unref();
   worker.on('completed', (job) => {
     console.log(`[FlowClaim Worker] Job '${job.name}' (id: ${job.id}) COMPLETED.`);
   });
 
   worker.on('failed', async (job, err) => {
-    console.error(`[FlowClaim Worker] Job '${job?.name}' (id: ${job?.id}) FAILED:`, err.message);
+    console.error(`[FlowClaim Worker] Job failed (${job?.id})`);
     if (job?.data?.claimId) {
       try {
         await claimState.recordFailure(job.data.claimId, {
           stage: job.name,
           code: 'WORKER_JOB_FAILED',
-          message: err.message,
+          message: "Worker processing failed",
           attempt: job.attemptsMade || 1,
         });
       } catch {
@@ -119,6 +116,7 @@ async function bootstrap() {
   // Graceful shutdown handling
   const shutdown = async (signal) => {
     console.log(`[FlowClaim Worker] Received ${signal}. Shutting down gracefully...`);
+    clearInterval(timer);
     await worker.close();
     if (redisConnection) redisConnection.disconnect();
     process.exit(0);

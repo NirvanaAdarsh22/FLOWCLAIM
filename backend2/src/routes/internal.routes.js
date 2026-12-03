@@ -7,6 +7,7 @@ import { Router } from "express";
 import Claim from "../modules/claims/claim.model.js";
 import pool from "../config/postgresql.js";
 import { CLAIM_STATUS } from "../constants/claimStatus.js";
+import { enqueueClaim } from "../integrations/bullmq/queue.js";
 
 import { createLedger } from "../../../packages/ledger/src/index.js";
 const ledger = createLedger({ pool });
@@ -26,6 +27,24 @@ const internalAuth = (req, res, next) => {
 };
 
 router.use(internalAuth);
+
+// Recover missed queue dispatches and completed ledger writes; never invent an approval.
+router.post("/reconcile", async (req,res) => {
+  try {
+    const queued = await Claim.find({status:"QUEUED"}).select("claimId").limit(100).lean();
+    for (const claim of queued) await enqueueClaim(claim.claimId);
+    const pending = await Claim.find({status:"FINANCIAL_CHECK",updatedAt:{$lt:new Date(Date.now()-60000)}}).limit(100).lean();
+    let repaired = 0;
+    for (const claim of pending) {
+      const result = await pool.query("SELECT entry_id FROM ledger_entries WHERE claim_id=$1 AND employee_id=$2 AND amount_minor=$3 AND idempotency_key=$4", [claim.claimId,claim.employeeId,claim.amountMinor,`claim:${claim.claimId}:commit`]);
+      if (!result.rows[0]) continue;
+      const updated = await Claim.updateOne({_id:claim._id,status:"FINANCIAL_CHECK"},{$set:{status:"APPROVED",ledgerTxId:result.rows[0].entry_id},$push:{transitions:{from:"FINANCIAL_CHECK",to:"APPROVED",transitionKey:`claim:${claim.claimId}:reconcile`,actor:"SYSTEM",timestamp:new Date()}}});
+      repaired += updated.modifiedCount;
+    }
+    return res.json({queued:queued.length,repaired});
+  } catch { return res.status(503).json({error:{code:"RECOVERY_UNAVAILABLE",message:"Recovery unavailable"}}); }
+});
+
 
 router.post("/claims/:id/financial-commit", async (req, res) => {
   try {
@@ -78,6 +97,8 @@ router.get("/claims/:id/context", async (req, res) => {
     return res.status(200).json({
       claimId: claim.claimId,
       status: claim.status,
+      stageResults: claim.stageResults,
+      managerDecision: claim.managerDecision,
       employeeId: claim.employeeId,
       employeeRole,
       category: claim.category,
@@ -187,8 +208,8 @@ router.put("/claims/:id/stages/:stage", async (req, res) => {
     claim.markModified("stageResults");
 
     // Also populate top-level convenience fields if applicable
-    if (stage === "fraud" && stageResult.screen?.fingerprint) {
-      claim.receiptFingerprint = stageResult.screen.fingerprint;
+    if (stage === "fraud" && stageResult.screen?.dhash) {
+      claim.receiptFingerprint = stageResult.screen.dhash;
     }
 
     await claim.save();

@@ -189,12 +189,9 @@ router.post("/claims/:id/retry", async (req, res) => {
       return res.status(404).json({ success: false, message: "Claim not found" });
     }
 
-    if (!["PROCESSING_FAILED"].includes(claim.status)) return res.status(409).json({ success: false, message: "Only failed processing may be retried" });
-    claim.status = "QUEUED";
-    await claim.save();
-    await enqueueClaim(claim.claimId);
-
-    return res.status(200).json({ claimId: claim.claimId, status: "QUEUED" });
+    if (!["QUEUED","SCREENING","PARSING","POLICY_CHECK","ANOMALY_CHECK","FINANCIAL_CHECK"].includes(claim.status)) return res.status(409).json({success:false,message:"Claim is not in a retryable processing state"});
+    if (!await retryClaimJob(claim.claimId)) return res.status(503).json({success:false,message:"Queue unavailable"});
+    return res.json({claimId:claim.claimId,status:claim.status});
   } catch (error) {
     console.error("Admin retryFailedClaim error:", error.message);
     return res.status(500).json({ success: false, message: "Unable to retry claim" });
