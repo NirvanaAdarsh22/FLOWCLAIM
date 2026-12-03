@@ -84,10 +84,7 @@ export const createClaim = async (req, res) => {
     const amountMinor = Math.round(validation.data.amount * 100);
 
     // Try computing dHash if receipt file was uploaded
-    let receiptFingerprint = validation.data.receiptFingerprint || null;
-    if (!receiptFingerprint && validation.data.receiptUrl) {
-      receiptFingerprint = await tryComputeFileFingerprint(validation.data.receiptUrl);
-    }
+    const receiptFingerprint = await tryComputeFileFingerprint(validation.data.receiptUrl);
 
     const newClaim = new Claim({
       claimId,
