@@ -8,6 +8,8 @@ import Claim from "../modules/claims/claim.model.js";
 import pool from "../config/postgresql.js";
 import { CLAIM_STATUS } from "../constants/claimStatus.js";
 
+import { createLedger } from "../../../packages/ledger/src/index.js";
+const ledger = createLedger({ pool });
 const router = Router();
 
 // Internal auth middleware: strictly requires matching INTERNAL_API_TOKEN
@@ -24,6 +26,22 @@ const internalAuth = (req, res, next) => {
 };
 
 router.use(internalAuth);
+
+router.post("/claims/:id/financial-commit", async (req, res) => {
+  try {
+    const claim = await Claim.findOne({ claimId: req.params.id, status: "FINANCIAL_CHECK" });
+    if (!claim) return res.status(409).json({ error: { code: "ILLEGAL_TRANSITION", message: "Financial check required" } });
+    const result = await ledger.commitClaim({
+      claimId: claim.claimId, employeeId: claim.employeeId, amountMinor: claim.amountMinor,
+      currency: claim.currency, category: claim.category, period: claim.expenseDate.toISOString().slice(0,7),
+      idempotencyKey: `claim:${claim.claimId}:commit`, occurredAt: new Date().toISOString()
+    });
+    return res.json(result);
+  } catch {
+    return res.status(503).json({ error: { code: "LEDGER_UNAVAILABLE", message: "Financial commit unavailable" } });
+  }
+});
+
 
 /**
  * GET /internal/claims/:id/context

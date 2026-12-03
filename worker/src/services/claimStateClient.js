@@ -48,6 +48,10 @@ export function createClaimStateClient(customConfig = {}) {
   }
 
   return {
+    async commitFinancial(claimId) {
+      return request(`/claims/${encodeURIComponent(claimId)}/financial-commit`, { method: "POST" });
+    },
+
     async getProcessingContext(claimId) {
       return request(`/claims/${encodeURIComponent(claimId)}/context`);
     },

@@ -6,6 +6,8 @@ import { createClaimSchema } from "./claim.validator.js";
 import { validateClaimPolicy } from "../policies/policy.service.js";
 import { CLAIM_STATUS } from "../../constants/claimStatus.js";
 import pool from "../../config/postgresql.js";
+import { createLedger } from "../../../../packages/ledger/src/index.js";
+const ledger = createLedger({ pool });
 import { enqueueClaim, enqueueManagerApproval } from "../../integrations/bullmq/queue.js";
 import { computeDHash, hammingDistance } from "../../../../packages/fraud-engine/src/index.js";
 import { classifyDocumentOffline, extractReceiptOffline } from "../../../../packages/receipt-ai/src/index.js";
@@ -516,7 +518,23 @@ export const managerDecision = async (req, res) => {
     const fromStatus = claim.status;
     const toStatus = normalizedAction === "APPROVE" ? CLAIM_STATUS.NEEDS_REVIEW : CLAIM_STATUS.REJECTED;
     if (normalizedAction === "APPROVE") {
-      return res.status(503).json({ success: false, message: "Financial approval requires the verified transactional worker." });
+      const reserved = await Claim.findOneAndUpdate({ _id: claim._id, status: fromStatus }, {
+        $set: { status: "FINANCIAL_CHECK", managerDecision: { decision: "APPROVE", notes: notes || "", decidedBy: req.user.employeeId, decidedAt: new Date() } },
+        $push: { transitions: { from: fromStatus, to: "FINANCIAL_CHECK", transitionKey: `claim:${claim.claimId}:manager-financial`, actor: req.user.employeeId, timestamp: new Date() } }
+      }, { new: true, runValidators: true });
+      if (!reserved) return res.status(409).json({ success: false, message: "Claim already being decided" });
+      const financial = await ledger.commitClaim({
+        claimId: claim.claimId, employeeId: claim.employeeId, amountMinor: claim.amountMinor,
+        currency: claim.currency, category: claim.category, period: claim.expenseDate.toISOString().slice(0,7),
+        idempotencyKey: `claim:${claim.claimId}:commit`, occurredAt: new Date().toISOString()
+      });
+      const committed = ["COMMITTED", "ALREADY_COMMITTED"].includes(financial.status);
+      const status = committed ? "APPROVED" : "NEEDS_REVIEW";
+      const updated = await Claim.findOneAndUpdate({ _id: claim._id, status: "FINANCIAL_CHECK" }, {
+        $set: { status, ...(committed ? { ledgerTxId: financial.ledgerEntryId } : {}), "stageResults.financial": financial },
+        $push: { transitions: { from: "FINANCIAL_CHECK", to: status, transitionKey: `claim:${claim.claimId}:financial:${financial.status}`, actor: req.user.employeeId, timestamp: new Date() } }
+      }, { new: true, runValidators: true });
+      return res.status(committed ? 200 : 409).json({ success: committed, message: committed ? "Claim approved" : financial.status, claim: updated });
     }
 
     claim.status = toStatus;
@@ -540,7 +558,8 @@ export const managerDecision = async (req, res) => {
       timestamp: new Date()
     });
 
-    await claim.save();
+    const rejected = await Claim.findOneAndUpdate({ _id: claim._id, status: fromStatus }, { $set: { status: toStatus, managerDecision: claim.managerDecision }, $push: { transitions: claim.transitions[claim.transitions.length - 1] } }, { new: true, runValidators: true });
+    if (!rejected) return res.status(409).json({ success: false, message: "Claim already being decided" });
 
     if (normalizedAction === "APPROVE") {
       await recordLedgerAndAudit(claim, req.user.employeeId, "MANAGER_APPROVED_LEDGER_COMMIT", true);

@@ -255,7 +255,7 @@ export function createProcessClaimProcessor(dependencies) {
       actor: 'SYSTEM',
     });
 
-    let financialResult = { status: 'COMMITTED', ledgerEntryId: `mock-entry-${claimId}` };
+    let financialResult = { status: 'UNAVAILABLE' };
 
     if (ledger?.commitClaim) {
       const period = (context.expenseDate || new Date().toISOString()).slice(0, 7);

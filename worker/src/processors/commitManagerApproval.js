@@ -58,7 +58,7 @@ export function createCommitManagerApprovalProcessor(dependencies) {
       actor: managerId,
     });
 
-    let financialResult = { status: 'COMMITTED', ledgerEntryId: `mgr-commit-${claimId}` };
+    let financialResult = { status: 'UNAVAILABLE' };
 
     if (ledger?.commitClaim) {
       const period = (context.expenseDate || new Date().toISOString()).slice(0, 7);

@@ -49,11 +49,7 @@ async function bootstrap() {
     receiptAiModule: receiptAiPackage,
   });
   const anomalyEngine = createAnomalyEngine({ config: { k: 5, threshold: 2.5 } });
-  const ledger = {
-    async commitClaim(input) {
-      return { status: 'COMMITTED', ledgerEntryId: `TX-LEDGER-${input.claimId}-${Date.now()}` };
-    },
-  };
+  const ledger = { commitClaim: input => claimState.commitFinancial(input.claimId) };
 
   const processClaimProcessor = createProcessClaimProcessor({
     claimState,
