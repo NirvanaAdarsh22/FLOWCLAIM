@@ -17,7 +17,7 @@ export const config = Object.freeze({
     bucket: process.env.S3_BUCKET || 'flowclaim-receipts',
     accessKeyId: process.env.S3_ACCESS_KEY_ID || 'minioadmin',
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || 'minioadmin',
-    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true' || true,
+    forcePathStyle: (process.env.S3_FORCE_PATH_STYLE || 'true') === 'true',
   },
 
   // Gemini AI Configuration
