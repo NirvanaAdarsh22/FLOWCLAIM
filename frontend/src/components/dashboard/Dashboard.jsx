@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { claimsApi } from '../../services/api.js';
 import Navbar from '../layout/Navbar';
@@ -90,8 +90,8 @@ function normalizeBackendClaim(c) {
   const isDuplicate = c.status === 'POSSIBLE_DUPLICATE';
   const isReview = c.status === 'NEEDS_REVIEW' || c.status === 'Pending Manager Approval' || c.status === 'PENDING_MANAGER';
 
-  let stage = 'Stage 2: Verification Queue';
-  if (isApproved) stage = 'Stage 7: Ledger Committed';
+  let stage = ({DRAFT:'Draft', SCREENING:'Screening', PARSING:'Receipt extraction', POLICY_CHECK:'Policy check', ANOMALY_CHECK:'Anomaly check', FINANCIAL_CHECK:'Financial check', REJECTED:'Rejected', PROCESSING_FAILED:'Processing failed', PAID:'Paid'})[c.status] || 'Stage 2: Verification Queue';
+  if (isApproved) stage = c.ledgerTxId ? (c.managerDecision?.decision === 'APPROVE' ? 'Ledger Committed by Manager' : 'Automatically Approved') : 'Approval record — ledger unverified';
   else if (isDuplicate) stage = 'Stage 4: Duplicate Flagged';
   else if (isReview) stage = 'Stage 8: Pending Human Review';
 
@@ -102,6 +102,8 @@ function normalizeBackendClaim(c) {
 
   return {
     id: c.claimId || c._id,
+    employeeId: c.employeeId,
+    confirmedDuplicate: Boolean(c.stageResults?.fraud?.screen?.exactDuplicateOf || c.stageResults?.fraud?.verification?.verdict === 'CONFIRMED_DUPLICATE'),
     title: c.description || `${c.category} Expense`,
     merchant: c.merchant || c.description?.split(/[:|-]/)[0]?.trim() || c.category || 'Vendor',
     category: c.category,
@@ -110,20 +112,21 @@ function normalizeBackendClaim(c) {
     date: (c.expenseDate || c.createdAt || new Date().toISOString()).slice(0, 10),
     status: isApproved ? 'APPROVED' : isDuplicate ? 'POSSIBLE_DUPLICATE' : isReview ? 'NEEDS_REVIEW' : (c.status || 'QUEUED'),
     stage,
-    anomalyScore: c.stageResults?.anomaly?.score || (isReview ? 0.75 : 0.08),
-    dHash: c.receiptFingerprint || 'a71b4e99f0321bc4',
+    anomalyScore: c.stageResults?.anomaly?.score ?? null,
+    dHash: c.receiptFingerprint || null,
     receiptUrl: c.receiptUrl,
     verifiedReceipt: extractedReceipt,
-    policyViolations: c.policyViolations || [],
+    stageResults: c.stageResults || {},
+    policyViolations: [...new Set([...(c.policyViolations || []), ...(c.stageResults?.policy?.violations || []).map(v => v.description || v.code).filter(Boolean)])],
     reviewReason: (c.policyViolations && c.policyViolations.length > 0)
       ? c.policyViolations.join(' • ')
-      : (isDuplicate ? 'Duplicate receipt or matching expense details detected' : null),
+      : (c.transitions?.at(-1)?.reason || (isDuplicate ? 'Duplicate receipt or matching expense details detected' : null)),
     pipeline: {
       dHashVerified: Boolean(c.receiptFingerprint),
       aiExtracted: Boolean(extractedReceipt),
-      policyDAG: isApproved,
-      anomalyChecked: true,
-      ledgerCommitted: isApproved,
+      policyDAG: c.stageResults?.policy?.outcome === 'PASS',
+      anomalyChecked: Boolean(c.stageResults?.anomaly),
+      ledgerCommitted: Boolean(c.ledgerTxId) && (isApproved || c.status === 'PAID'),
     },
   };
 }
@@ -144,10 +147,17 @@ export default function Dashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
-  const [selectedClaim, setSelectedClaim] = useState(null);
+  const [selectedClaimId, setSelectedClaimId] = useState(null);
+  const selectedClaim = claims.find(c => c.id === selectedClaimId) || null;
+  const [decisionError, setDecisionError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [deciding, setDeciding] = useState(false);
+  const pending = useRef(false);
+  const sequence = useRef(0);
   const [actionNotice, setActionNotice] = useState('');
 
   const loadClaims = useCallback(async () => {
+    const version = ++sequence.current;
     try {
       setLoading(true);
       const isManagerOrAdmin = role === 'manager' || role === 'admin';
@@ -155,21 +165,23 @@ export default function Dashboard() {
         ? await claimsApi.getManagerClaims()
         : await claimsApi.getMyClaims();
 
-      if (Array.isArray(result)) {
-        setClaims(result.map(normalizeBackendClaim));
-      }
+      if (version !== sequence.current) return;
+      if (!Array.isArray(result)) throw new Error('Invalid claims response');
+      setClaims(result.map(normalizeBackendClaim));
+      setLoadError('');
     } catch (err) {
-      console.warn('Unable to fetch claims:', err.message);
-      if (isDemo && claims.length === 0) {
-        setClaims(INITIAL_FALLBACK_CLAIMS);
-      }
+      if (version !== sequence.current) return;
+      setLoadError(err.message || 'Unable to fetch claims');
+      if (isDemo && !import.meta.env.PROD) setClaims(prev => prev.length ? prev : INITIAL_FALLBACK_CLAIMS);
     } finally {
-      setLoading(false);
+      if (version === sequence.current) setLoading(false);
     }
   }, [role, isDemo]);
 
   useEffect(() => {
     loadClaims();
+    const timer = setInterval(() => { if (!pending.current) loadClaims(); }, 5000);
+    return () => { clearInterval(timer); sequence.current++; };
   }, [loadClaims]);
 
   // Handle new claim creation
@@ -183,31 +195,35 @@ export default function Dashboard() {
     loadClaims();
   };
 
-  // Manager Actions
+  // Manager decisions must be confirmed by the server.
   const handleManagerDecision = async (claimId, newStatus) => {
+    if (pending.current) return;
     const action = newStatus === 'APPROVED' ? 'APPROVE' : 'REJECT';
+    const reason = window.prompt('Enter a reason for this exception decision:');
+    if (reason === null) return;
+    if (reason.trim().length < 5 || reason.trim().length > 1000) {
+      setDecisionError('Enter a review reason of 5–1000 characters.');
+      return;
+    }
+    pending.current = true;
+    setDeciding(true);
+    sequence.current++;
+    setDecisionError('');
+    setActionNotice('');
     try {
-      await claimsApi.recordDecision(claimId, action, `Manager signed off: ${action}`);
-      setActionNotice(`Claim ${claimId} marked as ${newStatus}. PostgreSQL ledger updated.`);
-      setTimeout(() => setActionNotice(''), 4000);
-      loadClaims();
+      const result = await claimsApi.recordDecision(claimId, action, reason.trim());
+      if (!result?.success || result?.claim?.status !== newStatus || (action === 'APPROVE' && !result.claim.ledgerTxId)) {
+        throw new Error(result?.message || 'The backend did not confirm this decision.');
+      }
+      const saved = normalizeBackendClaim(result.claim);
+      setClaims(prev => prev.map(c => c.id === claimId ? saved : c));
+      setActionNotice(`Claim ${claimId} saved as ${saved.status}.`);
     } catch (err) {
-      console.warn('Backend decision update error, updating local view:', err);
-      setClaims((prev) =>
-        prev.map((c) => {
-          if (c.id === claimId) {
-            return {
-              ...c,
-              status: newStatus,
-              stage: newStatus === 'APPROVED' ? 'Stage 7: Ledger Committed by Manager' : 'Stage 8: Rejected by Reviewer',
-              pipeline: { ...c.pipeline, ledgerCommitted: newStatus === 'APPROVED' },
-            };
-          }
-          return c;
-        })
-      );
-      setActionNotice(`Claim ${claimId} marked as ${newStatus}.`);
-      setTimeout(() => setActionNotice(''), 4000);
+      setDecisionError(err.message || 'Decision failed. Check the saved status.');
+    } finally {
+      await loadClaims();
+      pending.current = false;
+      setDeciding(false);
     }
   };
 
@@ -237,7 +253,7 @@ export default function Dashboard() {
   const activeClaims = claims.filter((c) => c.status !== 'REJECTED' && c.status !== 'Rejected');
   const totalAmountPaise = activeClaims.reduce((acc, c) => acc + (c.amountPaise || 0), 0);
   const approvedAmountPaise = claims
-    .filter((c) => c.status === 'AUTO_APPROVED' || c.status === 'APPROVED')
+    .filter((c) => c.pipeline?.ledgerCommitted)
     .reduce((acc, c) => acc + (c.amountPaise || 0), 0);
   const reviewCount = claims.filter((c) => c.status === 'NEEDS_REVIEW' || c.status === 'POSSIBLE_DUPLICATE').length;
   const approvedCount = claims.filter((c) => c.status === 'AUTO_APPROVED' || c.status === 'APPROVED').length;
@@ -282,6 +298,7 @@ export default function Dashboard() {
         </section>
 
         {/* Global Notice Banner */}
+        {(decisionError || loadError) && <div role="alert" className="fc-action-banner">{decisionError || loadError}</div>}
         {actionNotice && (
           <div className="fc-action-banner">
             <Sparkles size={16} />
@@ -337,8 +354,8 @@ export default function Dashboard() {
                 <BrainCircuit size={16} />
               </div>
             </div>
-            <div className="fc-kpi-figure">8 / 8 Active</div>
-            <div className="fc-kpi-meta">dHash, KD-Tree, Gemini, Ledger Online</div>
+            <div className="fc-kpi-figure">Backend driven</div>
+            <div className="fc-kpi-meta">Inspect saved verification results</div>
           </div>
         </section>
 
@@ -461,10 +478,12 @@ export default function Dashboard() {
                         <div className="fc-row-actions">
                           {/* Manager Quick Review Buttons */}
                           {(role === 'manager' || role === 'admin') &&
+                            claim.employeeId !== (user?.employeeId || user?.employee_id) &&
                             (claim.status === 'NEEDS_REVIEW' || claim.status === 'POSSIBLE_DUPLICATE') && (
                               <>
                                 <button
                                   className="fc-btn fc-btn-xs fc-btn-success"
+                                  disabled={deciding || claim.confirmedDuplicate}
                                   onClick={() => handleManagerDecision(claim.id, 'APPROVED')}
                                   title="Approve and Commit to PostgreSQL Ledger"
                                 >
@@ -473,6 +492,7 @@ export default function Dashboard() {
                                 </button>
                                 <button
                                   className="fc-btn fc-btn-xs fc-btn-danger"
+                                  disabled={deciding}
                                   onClick={() => handleManagerDecision(claim.id, 'REJECTED')}
                                   title="Reject Claim"
                                 >
@@ -484,7 +504,7 @@ export default function Dashboard() {
 
                           <button
                             className="fc-btn fc-btn-secondary fc-btn-sm"
-                            onClick={() => setSelectedClaim(claim)}
+                            onClick={() => setSelectedClaimId(claim.id)}
                           >
                             <Eye size={13} />
                             <span>Audit Flow</span>
@@ -510,7 +530,7 @@ export default function Dashboard() {
       <ClaimDetailsModal
         claim={selectedClaim}
         isOpen={Boolean(selectedClaim)}
-        onClose={() => setSelectedClaim(null)}
+        onClose={() => setSelectedClaimId(null)}
       />
     </div>
   );
