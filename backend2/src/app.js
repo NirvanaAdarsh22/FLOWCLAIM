@@ -9,7 +9,7 @@ import authMiddleware from "./middleware/authMiddleware.js";
 import Claim from "./modules/claims/claim.model.js";
 import Receipt from "./modules/receipts/receipt.model.js";
 import { receiptKey } from "./modules/receipts/receipt.validation.js";
-import { checkDatabaseHealth } from "./controllers/healthController.js";
+import { checkDatabaseHealth, checkPipelineHealth } from "./controllers/healthController.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,6 +63,7 @@ app.get("/health", (req, res) => {
 });
 
 app.get("/ready", checkDatabaseHealth);
+app.get("/ready/pipeline", checkPipelineHealth);
 app.use("/api", router);
 app.use("/internal", internalRouter);
 

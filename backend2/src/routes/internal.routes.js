@@ -31,7 +31,7 @@ router.use(internalAuth);
 // Recover missed queue dispatches and completed ledger writes; never invent an approval.
 router.post("/reconcile", async (req,res) => {
   try {
-    const queued = await Claim.find({status:"QUEUED"}).select("claimId").limit(100).lean();
+    const queued = await Claim.find({status:"QUEUED",verificationVersion:2}).select("claimId").limit(100).lean();
     for (const claim of queued) await enqueueClaim(claim.claimId);
     const pending = await Claim.find({status:"FINANCIAL_CHECK",updatedAt:{$lt:new Date(Date.now()-60000)}}).limit(100).lean();
     let repaired = 0;
@@ -50,6 +50,7 @@ router.post("/claims/:id/financial-commit", async (req, res) => {
   try {
     const claim = await Claim.findOne({ claimId: req.params.id, status: "FINANCIAL_CHECK" });
     if (!claim) return res.status(409).json({ error: { code: "ILLEGAL_TRANSITION", message: "Financial check required" } });
+    if (claim.verificationVersion !== 2 || claim.stageResults?.extraction?.ok !== true || claim.stageResults?.fraud?.verification?.verdict !== "NOT_DUPLICATE" || claim.stageResults?.policy?.outcome !== "PASS" || !claim.stageResults?.anomaly || claim.stageResults.anomaly.flagged) return res.status(409).json({error:{code:"VERIFICATION_REQUIRED",message:"Verified claim stages required"}});
     const result = await ledger.commitClaim({
       claimId: claim.claimId, employeeId: claim.employeeId, amountMinor: claim.amountMinor,
       currency: claim.currency, category: claim.category, period: claim.expenseDate.toISOString().slice(0,7),
@@ -98,6 +99,7 @@ router.get("/claims/:id/context", async (req, res) => {
       claimId: claim.claimId,
       status: claim.status,
       stageResults: claim.stageResults,
+      verificationVersion: claim.verificationVersion,
       managerDecision: claim.managerDecision,
       employeeId: claim.employeeId,
       employeeRole,
@@ -190,6 +192,7 @@ router.post("/claims/:id/transitions", async (req, res) => {
 router.put("/claims/:id/stages/:stage", async (req, res) => {
   try {
     const { id, stage } = req.params;
+    if (!["fraud","extraction","policy","anomaly","financial","decision","summary"].includes(stage)) return res.status(400).json({error:{code:"INVALID_STAGE",message:"Unsupported stage"}});
     const stageResult = req.body;
 
     const claim = await Claim.findOne({

@@ -1,0 +1,49 @@
+name: FlowClaim verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: flowclaim_test
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: [6379:6379]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+      mongo:
+        image: mongo:7
+        ports: [27017:27017]
+    env:
+      NODE_ENV: test
+      FLOWCLAIM_TEST_ISOLATED: "true"
+      MONGO_URI: mongodb://127.0.0.1:27017/flowclaim_test
+      DATABASE_URL: postgresql://test:local-test-only@127.0.0.1:5432/flowclaim_test
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_SECRET: isolated-ci-placeholder-not-a-real-secret
+      EMAIL_USER: test@example.com
+      EMAIL_PASS: isolated-ci-placeholder
+      FRONTEND_URL: http://localhost:5173
+      INTERNAL_API_TOKEN: isolated-ci-placeholder-internal-token
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm --prefix backend2 ci
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: node --test packages/*/tests/*.test.js worker/tests/*.test.js
+      - run: npm --prefix backend2 test
+      - run: npm --prefix backend2 run test:isolated

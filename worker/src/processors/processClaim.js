@@ -93,14 +93,14 @@ export function createProcessClaimProcessor(dependencies) {
         from: 'PARSING',
         to: targetStatus,
         transitionKey: `claim:${claimId}:transition:PARSING-${targetStatus}:extraction-invalid`,
-        reason: isNonDoc ? `REJECTED: ${extractionResult.message}` : `EXTRACTION_INVALID: ${extractionResult.message}`,
+        reason: isNonDoc ? 'Document requires manual verification' : 'Extraction requires manual verification',
         actor: 'SYSTEM',
       });
       return { claimId, status: targetStatus, reason: extractionResult.code };
     }
 
     // 4. Duplicate Verification
-    const duplicateVerification = await fraudEngine.verify({
+    const duplicateVerification = context.stageResults?.fraud?.verification || await fraudEngine.verify({
       claimId,
       screen: fraudScreen,
       extraction: extractionResult.data,
@@ -139,10 +139,10 @@ export function createProcessClaimProcessor(dependencies) {
     let policyResult = {
       policyId: 'default-active-policy',
       policyVersion: 1,
-      outcome: 'PASS',
+      outcome: 'REVIEW_REQUIRED',
       executionOrder: [],
       ruleResults: [],
-      violations: [],
+      violations: [{code:'POLICY_UNAVAILABLE'}],
       evaluatedAt: new Date().toISOString(),
     };
 

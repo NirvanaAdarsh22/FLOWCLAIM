@@ -65,6 +65,7 @@ const claimSchema = new mongoose.Schema(
       type: [String],
       default: []
     },
+    verificationVersion: { type: Number, default: 0 },
     verifiedReceipt: {
       type: mongoose.Schema.Types.Mixed,
       default: null

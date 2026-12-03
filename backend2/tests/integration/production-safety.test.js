@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+// Never connect to a remotely hosted database in these tests.
+const local = value => { try { return ['localhost','127.0.0.1','::1','[::1]'].includes(new URL(value).hostname); } catch { return false; } };
+if (process.env.FLOWCLAIM_TEST_ISOLATED !== 'true' || !['MONGO_URI','DATABASE_URL','REDIS_URL'].every(k=>local(process.env[k]))) throw new Error('Isolated localhost databases required');
+process.env.NODE_ENV='test';
+const {default:app}=await import('../../src/app.js');
+const {default:pool}=await import('../../src/config/postgresql.js');
+const {default:redis}=await import('../../src/config/redis.js');
+const {default:mongoose}=await import('mongoose');
+const {createLedger}=await import('../../../packages/ledger/src/index.js');
+test('isolated authentication, storage, ownership, budget and concurrency',async()=>{
+  let server;
+  try {
+    await mongoose.connect(process.env.MONGO_URI);
+    await redis.connect();
+    await pool.query(`CREATE TABLE IF NOT EXISTS users (id BIGSERIAL PRIMARY KEY,full_name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,employee_id TEXT UNIQUE NOT NULL,department TEXT,role TEXT NOT NULL,is_active BOOLEAN DEFAULT true,reset_password_token TEXT,reset_password_expires TIMESTAMPTZ,updated_at TIMESTAMPTZ DEFAULT NOW(),created_at TIMESTAMPTZ DEFAULT NOW())`);
+    const ledger=createLedger({pool}); await ledger.migrate();
+    server=app.listen(0,'127.0.0.1'); await new Promise(resolve=>server.once('listening',resolve));
+    const base='http://127.0.0.1:'+server.address().port;
+    const req=(path,opts={})=>fetch(base+path,opts);
+    const post=(path,data,token)=>req(path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(data)});
+    assert.equal((await req('/ready')).status,200);
+    assert.equal((await req('/api/claims/my')).status,401);
+    const user={name:'Isolated User',email:randomUUID()+'@example.com',password:'test-password-123',employeeId:'test-'+randomUUID()};
+    assert.equal((await post('/api/auth/register',{...user,role:'manager'})).status,400);
+    const registration=await post('/api/auth/register',user);assert.equal(registration.status,201);
+    const {token}=await registration.json();
+    assert.equal((await post('/api/auth/login',{email:user.email,password:'incorrect'})).status,401);
+    assert.equal((await post('/api/auth/login',{email:user.email,password:user.password})).status,200);
+    const form=new FormData();form.append('file',new Blob(['%PDF-1.7\nTest receipt'],{type:'application/pdf'}),'test.pdf');
+    const upload=await req('/api/receipts/upload',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});assert.equal(upload.status,200);
+    const {receiptUrl}=await upload.json();
+    assert.equal((await req(receiptUrl)).status,401);
+    assert.equal((await req(receiptUrl,{headers:{Authorization:'Bearer '+token}})).status,200);
+    const other={...user,email:randomUUID()+'@example.com',employeeId:'test-'+randomUUID()};
+    const otherToken=(await (await post('/api/auth/register',other)).json()).token;
+    assert.equal((await req(receiptUrl,{headers:{Authorization:'Bearer '+otherToken}})).status,403);
+    const claim={category:'Food',amount:100,expenseDate:new Date().toISOString(),receiptUrl};
+    assert.equal((await post('/api/claims',claim,otherToken)).status,400);
+    assert.equal((await post('/api/claims',claim,token)).status,201);
+    const period=new Date().toISOString().slice(0,7);
+    await ledger.upsertBudget({employeeId:user.employeeId,period,limitMinor:10000,actor:'TEST'});
+    const input={claimId:randomUUID(),employeeId:user.employeeId,amountMinor:7000,category:'Food',period,idempotencyKey:randomUUID(),currency:'INR'};
+    const results=await Promise.all([ledger.commitClaim(input),ledger.commitClaim(input)]);
+    assert.deepEqual(results.map(x=>x.status).sort(),['ALREADY_COMMITTED','COMMITTED']);
+    assert.equal((await ledger.listBudgets({employeeId:user.employeeId})).items[0].spentMinor,7000);
+    assert.equal((await ledger.commitClaim({...input,claimId:randomUUID(),idempotencyKey:randomUUID(),amountMinor:4000})).status,'INSUFFICIENT_BUDGET');
+  }finally{ if(server) await new Promise(resolve=>server.close(resolve)); await mongoose.disconnect();redis.disconnect();await pool.end(); }
+});

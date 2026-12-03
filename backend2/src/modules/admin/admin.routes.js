@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import pool from "../../config/postgresql.js";
 import redis from "../../config/redis.js";
 import Claim from "../claims/claim.model.js";
-import { enqueueClaim, getClaimQueue } from "../../integrations/bullmq/queue.js";
+import { enqueueClaim, getClaimQueue, retryClaimJob } from "../../integrations/bullmq/queue.js";
 import authMiddleware from "../../middleware/authMiddleware.js";
 import roleMiddleware from "../../middleware/roleMiddleware.js";
 
@@ -203,7 +203,8 @@ router.get("/health", async (req, res) => {
     mongo: mongoose.connection.readyState === 1,
     postgres: false,
     redis: false,
-    s3: fs.existsSync(path.join(process.cwd(), "uploads"))
+    s3: mongoose.connection.readyState === 1,
+    worker: false
   };
 
   try {
@@ -214,6 +215,7 @@ router.get("/health", async (req, res) => {
   try {
     const pong = await redis.ping();
     checks.redis = pong === "PONG";
+    checks.worker = Boolean(await redis.get("flowclaim:worker:heartbeat"));
   } catch {}
 
   const allOk = checks.mongo && checks.postgres && checks.redis;

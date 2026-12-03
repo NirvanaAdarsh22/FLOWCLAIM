@@ -33,7 +33,7 @@ export const createClaim = async (req, res) => {
     const amountMinor = Math.round(validation.data.amount * 100);
 
     // Try computing dHash if receipt file was uploaded
-    if (validation.data.receiptUrl && !await Receipt.exists({key:receiptKey(validation.data.receiptUrl),employeeId:req.user.employeeId})) return res.status(400).json({success:false,message:"Receipt not owned by employee"});
+    if (validation.data.receiptUrl && (!receiptKey(validation.data.receiptUrl) || !await Receipt.exists({key:receiptKey(validation.data.receiptUrl),employeeId:req.user.employeeId}))) return res.status(400).json({success:false,message:"Receipt not owned by employee"});
     const receiptFingerprint = await tryComputeFileFingerprint(validation.data.receiptUrl, req.user.employeeId);
 
     const newClaim = new Claim({
@@ -160,7 +160,7 @@ export const submitClaim = async (req, res) => {
     const hasReceipt = Boolean(claim.receiptUrl && await Receipt.exists({key:receiptKey(claim.receiptUrl),employeeId:claim.employeeId}));
     const status = hardReject ? "REJECTED" : !hasReceipt || !policy.isCompliant || claim.amount > 15000 ? "NEEDS_REVIEW" : "QUEUED";
     const updated = await Claim.findOneAndUpdate({ _id: claim._id, status: from }, {
-      $set: { status, policyViolations: policy.violations },
+      $set: { status, policyViolations: policy.violations, verificationVersion: 2, stageResults: {} },
       $push: { transitions: { from, to: status, transitionKey: `claim:${claim.claimId}:submit:${randomBytes(8).toString("hex")}`, actor: req.user.employeeId, timestamp: new Date() } }
     }, { new:true, runValidators:true });
     if (!updated) return res.status(409).json({success:false,message:"Claim already submitted"});
@@ -208,7 +208,7 @@ export const managerDecision = async (req, res) => {
     const { id } = req.params;
     const { action, notes } = req.body;
 
-    if (!action || !["APPROVE", "REJECT"].includes(action.toUpperCase())) {
+    if (typeof action !== "string" || !["APPROVE", "REJECT"].includes(action.toUpperCase()) || (notes != null && typeof notes !== "string")) {
       return res.status(400).json({
         success: false,
         message: "Action must be 'APPROVE' or 'REJECT'"
@@ -252,6 +252,8 @@ export const managerDecision = async (req, res) => {
     const fromStatus = claim.status;
     const toStatus = normalizedAction === "APPROVE" ? CLAIM_STATUS.NEEDS_REVIEW : CLAIM_STATUS.REJECTED;
     if (normalizedAction === "APPROVE") {
+      if (claim.stageResults?.fraud?.verification?.verdict === "CONFIRMED_DUPLICATE" || claim.stageResults?.fraud?.screen?.exactDuplicateOf) return res.status(409).json({success:false,message:"Confirmed duplicate cannot be approved"});
+      if (claim.amount > 500 && !claim.receiptUrl) return res.status(409).json({success:false,message:"Receipt required"});
       const reserved = await Claim.findOneAndUpdate({ _id: claim._id, status: fromStatus }, {
         $set: { status: "FINANCIAL_CHECK", managerDecision: { decision: "APPROVE", notes: notes || "", decidedBy: req.user.employeeId, decidedAt: new Date() } },
         $push: { transitions: { from: fromStatus, to: "FINANCIAL_CHECK", transitionKey: `claim:${claim.claimId}:manager-financial`, actor: req.user.employeeId, timestamp: new Date() } }
@@ -278,10 +280,6 @@ export const managerDecision = async (req, res) => {
       decidedBy: req.user.employeeId,
       decidedAt: new Date()
     };
-
-    if (normalizedAction === "APPROVE" && !claim.ledgerTxId) {
-      claim.ledgerTxId = `TX-${Date.now()}-${claim.claimId}`;
-    }
 
     claim.transitions.push({
       from: fromStatus,

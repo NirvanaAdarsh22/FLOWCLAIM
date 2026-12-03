@@ -6,7 +6,7 @@
 
 import { mockBudgets, mockLedgerEntries, mockAuditEvents } from './mocks/finance.handlers.js';
 
-const BASE_URL = '/api/finance';
+const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '') + '/finance';
 
 // Local mutable memory store for fallback when backend is offline
 let localBudgets = [...mockBudgets];
@@ -21,27 +21,12 @@ async function request(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  try {
-    const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
-    if (res.status === 204) return null;
-
-    if (res.status === 401 || res.status === 403) {
-      const errData = await res.json().catch(() => null);
-      throw new Error(errData?.message || 'Access denied. Finance permissions required.');
-    }
-
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
-    if (err.message?.toLowerCase().includes('access denied')) {
-      throw err;
-    }
-    // Backend offline or network failure: fall through to local fallback
-  }
-
-  // Graceful local fallback for local development and offline mock
-  return handleLocalFallback(path, options);
+  if (import.meta.env.DEV && /^jwt-.*-token$/.test(token)) return handleLocalFallback(path, options);
+  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data === null) throw new Error(data?.message || `API request failed: HTTP ${res.status}`);
+  return data;
 }
 
 function handleLocalFallback(path, options) {

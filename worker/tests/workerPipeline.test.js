@@ -62,13 +62,15 @@ describe('Worker pipeline integration and retry tests', () => {
   test('end-to-end happy path progresses through all stages to APPROVED', async () => {
     const store = createMemoryFingerprintStore();
     const fraudEngine = createFraudEngine({ store });
-    const receiptAi = createReceiptAiAdapter();
+    const receiptAi = createReceiptAiAdapter({ extractMock: async () => ({ ok:true,data:{merchant:"Test Merchant",transactionDate:"2026-11-15",totalMinor:50000,currency:"INR"} }) });
 
     const processClaim = createProcessClaimProcessor({
       claimState: mockClaimState,
       storage: mockStorage,
       fraudEngine,
       receiptAi,
+      policyEngine: { evaluatePolicy: () => ({policyId:"test",policyVersion:1,outcome:"PASS",violations:[]}) },
+      ledger: { commitClaim: async () => ({status:"COMMITTED",ledgerEntryId:"test-ledger"}) },
     });
 
     const result = await processClaim({ data: { claimId: 'claim-pipe-1' } });
@@ -110,6 +112,7 @@ describe('Worker pipeline integration and retry tests', () => {
 
     const commitApproval = createCommitManagerApprovalProcessor({
       claimState: mockClaimState,
+      ledger: { commitClaim: async () => ({status:"COMMITTED",ledgerEntryId:"test-ledger"}) },
     });
 
     const result = await commitApproval({

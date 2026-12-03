@@ -26,3 +26,8 @@ export const checkDatabaseHealth = async (req, res) => {
     const success = Object.values(databases).every(value => value === "connected");
     return res.status(success ? 200 : 503).json({ success, message: success ? "All databases are healthy" : "One or more databases are unavailable", databases });
 };
+
+export const checkPipelineHealth = async (req,res) => {
+  const worker = await probe(async () => { if (!await redis.get("flowclaim:worker:heartbeat")) throw new Error("Worker unavailable"); });
+  return res.status(worker === "connected" ? 200 : 503).json({success:worker === "connected",worker});
+};

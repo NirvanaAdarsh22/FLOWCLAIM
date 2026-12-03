@@ -51,7 +51,7 @@ export const enqueueClaim = async (claimId, correlationId = `corr-${Date.now()}`
   try {
     const queue = getClaimQueue();
     if (queue) {
-      await queue.waitUntilReady();
+      await Promise.race([queue.waitUntilReady(), new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error("Queue unavailable")), 4000); timer.unref(); })]);
       const job = await queue.add(
         "process-claim",
         { claimId, correlationId },

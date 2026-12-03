@@ -42,6 +42,7 @@ function createMockPgPool() {
   };
 
   const rowMutex = new SimpleMutex();
+  const claimMutex = new SimpleMutex();
 
   class MockClient {
     constructor() {
@@ -75,6 +76,7 @@ function createMockPgPool() {
         return { rows: [] };
       }
 
+      if (cleanSql.includes("pg_advisory_xact_lock")) { this.unlockCallbacks.push(await claimMutex.acquire()); return { rows: [] }; }
       // Check idempotency in ledger_entries
       if (cleanSql.includes('FROM ledger_entries WHERE idempotency_key = $1')) {
         const key = params[0];
@@ -82,7 +84,8 @@ function createMockPgPool() {
         if (entryId && db.ledger_entries.has(entryId)) {
           return { rows: [{ ...db.ledger_entries.get(entryId) }] };
         }
-        return { rows: [] };
+        const prior = Array.from(db.ledger_entries.values()).find(entry => entry.claim_id === params[1]);
+        return { rows: prior ? [prior] : [] };
       }
 
       // SELECT FOR UPDATE on budgets

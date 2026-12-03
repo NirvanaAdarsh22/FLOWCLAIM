@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test tests/integration/auth.test.js && node --test tests/integration/receipt-verification.test.js"
+    "test": "node --test tests/unit/*.test.js",
+    "test:isolated": "node --test tests/integration/production-safety.test.js"
   },
   "type": "module",
   "dependencies": {
