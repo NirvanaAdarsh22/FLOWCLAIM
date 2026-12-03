@@ -255,105 +255,20 @@ router.get("/claims/:id/extraction", async (req, res) => {
 /**
  * GET /internal/policies/active
  */
-router.get("/policies/active", async (req, res) => {
-  return res.status(200).json({
-    id: "default-active-policy",
-    version: 1,
-    name: "Corporate Standard Expense Policy",
-    status: "ACTIVE",
+router.get("/policies/active", (req, res) => {
+  const rule = (ruleId, code, description, severity, condition) => ({ ruleId, code, description, severity, dependsOn: [], condition });
+  return res.json({
+    policyId: "default-active-policy", version: 1, status: "ACTIVE",
     rules: [
-      {
-        id: "rule-max-amount",
-        name: "Maximum Single Claim Limit",
-        severity: "BLOCK",
-        condition: {
-          path: "claim.claimedAmountMinor",
-          operator: "LESS_THAN_OR_EQUAL",
-          value: 10000000 // 1 Lakh INR (10,000,000 paise)
-        }
-      },
-      {
-        id: "rule-food-limit",
-        name: "Food Daily Limit",
-        severity: "REVIEW",
-        condition: {
-          operator: "OR",
-          conditions: [
-            { path: "claim.category", operator: "NOT_EQUAL", value: "Food" },
-            { path: "claim.claimedAmountMinor", operator: "LESS_THAN_OR_EQUAL", value: 250000 } // 2,500 INR
-          ]
-        }
-      },
-      {
-        id: "rule-claimed-matches-receipt",
-        name: "Claimed Amount Must Match Receipt",
-        severity: "REVIEW",
-        condition: {
-          path: "derived.claimedMatchesReceipt",
-          operator: "EQUAL",
-          value: true
-        }
-      },
-      {
-        id: "rule-merchant-match",
-        name: "Claimed Merchant Must Match Receipt Vendor",
-        severity: "REVIEW",
-        condition: {
-          path: "derived.merchantMatchesReceipt",
-          operator: "EQUAL",
-          value: true
-        }
-      },
-      {
-        id: "rule-category-match",
-        name: "Claimed Category Must Match Receipt Line Items",
-        severity: "REVIEW",
-        condition: {
-          path: "derived.categoryMatchesReceipt",
-          operator: "EQUAL",
-          value: true
-        }
-      },
-      {
-        id: "rule-receipt-stale-limit",
-        name: "Receipt Age Limit (90 Days)",
-        severity: "REVIEW",
-        condition: {
-          path: "derived.receiptAgeDays",
-          operator: "LESS_THAN_OR_EQUAL",
-          value: 90
-        }
-      },
-      {
-        id: "rule-receipt-future-date",
-        name: "Receipt Date Cannot Be In Future",
-        severity: "BLOCK",
-        condition: {
-          path: "derived.receiptAgeDays",
-          operator: "GREATER_THAN_OR_EQUAL",
-          value: 0
-        }
-      },
-      {
-        id: "rule-hard-expiry",
-        name: "Receipt Hard Expiration (180 Days)",
-        severity: "BLOCK",
-        condition: {
-          path: "derived.receiptAgeDays",
-          operator: "LESS_THAN_OR_EQUAL",
-          value: 180
-        }
-      },
-      {
-        id: "rule-severe-inflation",
-        name: "Severe Claim Inflation Check",
-        severity: "BLOCK",
-        condition: {
-          path: "derived.severeAmountInflation",
-          operator: "EQUAL",
-          value: false
-        }
-      }
+      rule("max-amount", "MAX_AMOUNT", "Maximum single claim limit", "BLOCKING", { field: "claim.claimedAmountMinor", op: "lte", value: 10000000 }),
+      rule("food-limit", "FOOD_LIMIT", "Food limit", "REVIEW", { any: [{ field: "claim.category", op: "neq", value: "Food" }, { field: "claim.claimedAmountMinor", op: "lte", value: 250000 }] }),
+      rule("amount-match", "AMOUNT_MISMATCH", "Claim must match receipt", "REVIEW", { field: "derived.claimedMatchesReceipt", op: "eq", value: true }),
+      rule("merchant-match", "MERCHANT_MISMATCH", "Merchant must match receipt", "REVIEW", { field: "derived.merchantMatchesReceipt", op: "eq", value: true }),
+      rule("category-match", "CATEGORY_MISMATCH", "Category must match receipt", "REVIEW", { field: "derived.categoryMatchesReceipt", op: "eq", value: true }),
+      rule("stale-date", "STALE_RECEIPT", "Receipt age limit", "REVIEW", { field: "derived.receiptAgeDays", op: "lte", value: 90 }),
+      rule("future-date", "FUTURE_RECEIPT", "Receipt date cannot be in future", "BLOCKING", { field: "derived.receiptAgeDays", op: "gte", value: 0 }),
+      rule("expired-date", "EXPIRED_RECEIPT", "Receipt hard expiry", "BLOCKING", { field: "derived.receiptAgeDays", op: "lte", value: 180 }),
+      rule("inflation", "SEVERE_INFLATION", "Severe amount inflation", "BLOCKING", { field: "derived.severeAmountInflation", op: "eq", value: false })
     ]
   });
 });

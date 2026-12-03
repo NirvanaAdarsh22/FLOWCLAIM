@@ -44,24 +44,7 @@ export function createReceiptAiAdapter(options = {}) {
         }
       }
 
-      // Fallback compliant receipt structure
-      return {
-        ok: true,
-        data: {
-          merchant: 'Verified Corporate Vendor',
-          transactionDate: new Date().toISOString().split('T')[0],
-          currency: 'INR',
-          subtotalMinor: 90000,
-          taxMinor: 10000,
-          totalMinor: 100000,
-          lineItems: [
-            { description: 'Business Expense Item', quantity: 1, amountMinor: 100000 },
-          ],
-          fieldConfidence: { merchant: 0.95, totalMinor: 0.98 },
-          modelId: process.env.GEMINI_API_KEY ? 'gemini-1.5-flash' : 'offline-document-analyzer',
-          extractedAt: new Date().toISOString(),
-        },
-      };
+      return { ok: false, code: 'EXTRACTION_UNAVAILABLE', message: 'Receipt extraction could not be verified; manual review required', retryable: false };
     },
 
     async summarize({ claimId, decision, violations = [], anomaly = null }) {

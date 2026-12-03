@@ -17,6 +17,9 @@ export const FACT_PATHS = Object.freeze([
   'receipt.lineItemCount',
   'derived.receiptAgeDays',
   'derived.claimedMatchesReceipt',
+  'derived.merchantMatchesReceipt',
+  'derived.categoryMatchesReceipt',
+  'derived.severeAmountInflation',
 ]);
 
 export const CONDITION_OPS = Object.freeze([
