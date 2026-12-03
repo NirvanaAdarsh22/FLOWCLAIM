@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import pool from "../../config/postgresql.js";
 import env from "../../config/env.js";
 
-const ALLOWED_SIGNUP_ROLES = new Set(["employee", "manager", "finance_manager"]);
+const ALLOWED_SIGNUP_ROLES = new Set(["employee"]);
 
 export const registerUser = async ({
   name,

@@ -95,7 +95,7 @@ export default function Login() {
         </div>
 
         {/* Demo Fast Login Bar */}
-        <div className="fc-quick-demo-box">
+        {import.meta.env.DEV && <div className="fc-quick-demo-box">
           <span className="fc-quick-demo-title">
             <ShieldCheck size={13} />
             ONE-CLICK PERSONA PREVIEW
@@ -114,7 +114,7 @@ export default function Login() {
               Admin
             </button>
           </div>
-        </div>
+        </div>}
 
         {error && <div className="fc-auth-error">{error}</div>}
 

@@ -68,7 +68,7 @@ const DEMO_TOKEN_KEYS = {
 };
 
 export function AuthProvider({ children }) {
-  const [token, setTokenState] = useState(() => tokenStorage.get());
+  const [token, setTokenState] = useState(() => { const t = tokenStorage.get(); return import.meta.env.PROD && isDemoToken(t) ? null : t; });
   const [user, setUserState] = useState(() => userStorage.get());
   const [loading, setLoading] = useState(false);
 
@@ -93,6 +93,7 @@ export function AuthProvider({ children }) {
       isDemo: Boolean(userDataOrEmail?.isDemo || isDemoToken(tokenOrPassword)),
     };
     const tokenVal = tokenOrPassword;
+    if (import.meta.env.PROD && isDemoToken(tokenVal)) throw new Error('Demo authentication disabled');
     tokenStorage.set(tokenVal);
     userStorage.set(userData);
     setTokenState(tokenVal);

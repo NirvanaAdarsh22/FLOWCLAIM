@@ -146,8 +146,6 @@ export default function Register() {
               className="fc-input"
             >
               <option value="employee">Employee (Submit & Track Claims)</option>
-              <option value="manager">Manager (Review & Approve Claims)</option>
-              <option value="finance_manager">Finance Officer (Budgets, Ledger & Audit)</option>
             </select>
           </div>
 
