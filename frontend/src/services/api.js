@@ -234,7 +234,7 @@ export const claimsApi = {
     const formData = new FormData();
     formData.append('file', file);
 
-    const res = await fetch('/api/receipts/upload', {
+    const res = await fetch(`${API_BASE_URL}/receipts/upload`, {
       method: 'POST',
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
