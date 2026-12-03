@@ -7,6 +7,8 @@ import router from "./routes/index.js";
 import internalRouter from "./routes/internal.routes.js";
 import authMiddleware from "./middleware/authMiddleware.js";
 import Claim from "./modules/claims/claim.model.js";
+import Receipt from "./modules/receipts/receipt.model.js";
+import { receiptKey } from "./modules/receipts/receipt.validation.js";
 import { checkDatabaseHealth } from "./controllers/healthController.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -24,52 +26,34 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Protect uploaded receipt files: require internal worker token or authenticated owner/reviewer
-const uploadsGuard = async (req, res, next) => {
+// Private persistent receipt downloads with exact owner checks.
+app.get("/uploads/receipts/:key", async (req,res,next) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
-  const expectedInternalToken = process.env.INTERNAL_API_TOKEN;
-  if (expectedInternalToken && expectedInternalToken.length >= 32 && token === expectedInternalToken) {
-    return next();
-  }
-
-  return authMiddleware(req, res, async () => {
-    const role = (req.user?.role || "").toLowerCase();
-    if (["manager", "finance_manager", "admin"].includes(role)) {
-      return next();
-    }
-
-    const requestedFile = path.basename(req.path || "");
-    if (!requestedFile) {
-      return res.status(403).json({ success: false, message: "Access denied" });
-    }
-
-    const empTag = (req.user?.employeeId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
-    if (empTag && requestedFile.includes(`_${empTag}_`)) {
-      return next();
-    }
-
+  const internal = process.env.INTERNAL_API_TOKEN;
+  const worker = Boolean(internal && internal.length >= 32 && token === internal);
+  const serve = async () => {
     try {
-      const escaped = requestedFile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const ownsClaim = await Claim.exists({
-        employeeId: req.user?.employeeId,
-        receiptUrl: { $regex: escaped }
-      });
-      if (ownsClaim) {
-        return next();
+      const key = req.params.key;
+      if (receiptKey("/uploads/receipts/" + key)) {
+        const receipt = await Receipt.findOne({ key }).select("+bytes");
+        if (!receipt) return res.sendStatus(404);
+        if (!worker && receipt.employeeId !== req.user.employeeId && !["manager","finance_manager","admin"].includes(req.user.role)) return res.sendStatus(403);
+        res.set({"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"});
+        return res.type(receipt.contentType).send(receipt.bytes);
       }
-    } catch {
-      // fall through to deny
-    }
-
-    return res.status(403).json({
-      success: false,
-      message: "Access denied. You do not have permission to view this receipt."
-    });
-  });
-};
-
-// Serve uploaded receipts only to authorized parties
-app.use("/uploads", uploadsGuard, express.static(path.join(__dirname, "../uploads")));
+      // Preserve existing local receipts only for claims with exact matching paths.
+      if (!/^[a-zA-Z0-9._-]+$/.test(key) || key === "." || key === "..") return res.sendStatus(404);
+      const relative = "/uploads/receipts/" + key;
+      const escaped = relative.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const query = { receiptUrl: { $regex: escaped + "$" } };
+      if (!worker && !["manager","finance_manager","admin"].includes(req.user.role)) query.employeeId = req.user.employeeId;
+      if (!await Claim.exists(query)) return res.sendStatus(403);
+      res.set({"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"});
+      return res.sendFile(key,{root:path.join(__dirname,"../uploads/receipts")},err => { if(err && !res.headersSent) res.sendStatus(404); });
+    } catch { return res.sendStatus(503); }
+  };
+  return worker ? serve() : authMiddleware(req,res,serve);
+});
 
 app.get("/health", (req, res) => {
     res.status(200).json({

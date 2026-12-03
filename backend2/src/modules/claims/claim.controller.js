@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
+import Receipt from "../receipts/receipt.model.js";
+import { receiptKey } from "../receipts/receipt.validation.js";
 import Claim from "./claim.model.js";
 import { createClaimSchema } from "./claim.validator.js";
 import { validateClaimPolicy } from "../policies/policy.service.js";
@@ -51,24 +51,11 @@ const recordLedgerAndAudit = async (claim, actor, action = "LEDGER_COMMITTED", c
 /**
  * Helper to compute dHash for a local receipt file if available.
  */
-const tryComputeFileFingerprint = async (receiptUrl) => {
-  if (!receiptUrl) return null;
-  try {
-    let filePath = null;
-    if (receiptUrl.startsWith("/uploads/")) {
-      filePath = path.join(process.cwd(), receiptUrl);
-    } else if (receiptUrl.includes("/uploads/")) {
-      const idx = receiptUrl.indexOf("/uploads/");
-      filePath = path.join(process.cwd(), receiptUrl.slice(idx));
-    }
-    if (filePath && fs.existsSync(filePath)) {
-      const bytes = fs.readFileSync(filePath);
-      return computeDHash(bytes);
-    }
-  } catch (err) {
-    console.warn("Could not compute dHash for receipt:", err.message);
-  }
-  return null;
+const tryComputeFileFingerprint = async (receiptUrl, employeeId) => {
+  const key = receiptKey(receiptUrl);
+  if (!key) return null;
+  const receipt = await Receipt.findOne({key, employeeId}).select("+bytes");
+  return receipt ? computeDHash(receipt.bytes) : null;
 };
 
 export const createClaim = async (req, res) => {
@@ -86,7 +73,8 @@ export const createClaim = async (req, res) => {
     const amountMinor = Math.round(validation.data.amount * 100);
 
     // Try computing dHash if receipt file was uploaded
-    const receiptFingerprint = await tryComputeFileFingerprint(validation.data.receiptUrl);
+    if (validation.data.receiptUrl && !await Receipt.exists({key:receiptKey(validation.data.receiptUrl),employeeId:req.user.employeeId})) return res.status(400).json({success:false,message:"Receipt not owned by employee"});
+    const receiptFingerprint = await tryComputeFileFingerprint(validation.data.receiptUrl, req.user.employeeId);
 
     const newClaim = new Claim({
       claimId,
@@ -206,7 +194,7 @@ export const submitClaim = async (req, res) => {
 
     // 1. Ensure receipt fingerprint is generated
     if (!claim.receiptFingerprint && claim.receiptUrl) {
-      claim.receiptFingerprint = await tryComputeFileFingerprint(claim.receiptUrl);
+      claim.receiptFingerprint = await tryComputeFileFingerprint(claim.receiptUrl, claim.employeeId);
     }
 
     // 1.5 Document classification, extraction & 3-way reconciliation
@@ -216,21 +204,11 @@ export const submitClaim = async (req, res) => {
 
     if (claim.receiptUrl) {
       try {
-        let filePath = null;
-        if (claim.receiptUrl.startsWith("/uploads/")) {
-          filePath = path.join(process.cwd(), claim.receiptUrl);
-        } else if (claim.receiptUrl.includes("/uploads/")) {
-          const idx = claim.receiptUrl.indexOf("/uploads/");
-          filePath = path.join(process.cwd(), claim.receiptUrl.slice(idx));
-        }
-        if (filePath && fs.existsSync(filePath)) {
-          const bytes = fs.readFileSync(filePath);
-          const fileName = path.basename(filePath);
-          const contentType = fileName.endsWith(".pdf")
-            ? "application/pdf"
-            : fileName.endsWith(".png")
-            ? "image/png"
-            : "image/jpeg";
+        const stored = await Receipt.findOne({ key: receiptKey(claim.receiptUrl), employeeId: claim.employeeId }).select("+bytes");
+        if (stored) {
+          const bytes = stored.bytes;
+          const fileName = stored.key;
+          const contentType = stored.contentType;
 
           const extractionRes = extractReceiptOffline({ bytes, contentType, fileName });
           if (!extractionRes.ok) {
