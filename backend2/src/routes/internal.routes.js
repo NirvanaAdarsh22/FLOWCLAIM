@@ -111,62 +111,33 @@ router.post("/claims/:id/transitions", async (req, res) => {
       return res.status(409).json({ error: { code: "ILLEGAL_TRANSITION", message: "Claim status does not match transition source" } });
     }
 
-    claim.status = to;
-    claim.transitions.push({
-      from,
-      to,
-      transitionKey,
-      reason,
-      actor,
-      timestamp: new Date()
-    });
-
-    // If claim was approved, attempt to record ledger entry & audit event if not already set
-    if (to === CLAIM_STATUS.APPROVED && !claim.ledgerTxId) {
-      const entryId = `TX-${Date.now()}-${claim.claimId}`;
-      claim.ledgerTxId = entryId;
-      try {
-        if (pool) {
-          await pool.query(
-            `INSERT INTO ledger_entries
-              (entry_id, claim_id, employee_id, amount_minor, currency, category, balance_before_minor, balance_after_minor, idempotency_key, occurred_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, NOW())
-             ON CONFLICT (idempotency_key) DO NOTHING`,
-            [
-              entryId,
-              claim.claimId,
-              claim.employeeId,
-              Math.max(1, claim.amountMinor || Math.round((claim.amount || 1) * 100)),
-              claim.currency || "INR",
-              claim.category || "Other",
-              `ledger:${claim.claimId}`
-            ]
-          ).catch(() => {});
-
-          await pool.query(
-            `INSERT INTO audit_events (id, claim_id, actor, action, detail)
-             VALUES ($1, $2, $3, 'LEDGER_COMMITTED', $4)
-             ON CONFLICT DO NOTHING`,
-            [
-              `AUD-${Date.now()}-${claim.claimId}`,
-              claim.claimId,
-              actor || "SYSTEM",
-              JSON.stringify({ amountMinor: claim.amountMinor, category: claim.category })
-            ]
-          ).catch(() => {});
-        }
-      } catch {
-        // Non-blocking fallback
-      }
+    const allowed = {
+      QUEUED: ["SCREENING"], SCREENING: ["PARSING"],
+      PARSING: ["POLICY_CHECK", "REJECTED", "NEEDS_REVIEW", "POSSIBLE_DUPLICATE"],
+      POLICY_CHECK: ["ANOMALY_CHECK", "REJECTED", "NEEDS_REVIEW"],
+      ANOMALY_CHECK: ["FINANCIAL_CHECK", "REJECTED", "NEEDS_REVIEW"],
+      NEEDS_REVIEW: ["FINANCIAL_CHECK", "REJECTED"],
+      POSSIBLE_DUPLICATE: ["FINANCIAL_CHECK", "REJECTED"],
+      FINANCIAL_CHECK: ["APPROVED", "REJECTED", "NEEDS_REVIEW"]
+    };
+    if (!allowed[from]?.includes(to)) return res.status(409).json({ error: { code: "ILLEGAL_TRANSITION", message: "Transition not allowed" } });
+    const fields = { status: to };
+    if (to === CLAIM_STATUS.APPROVED) {
+      const result = await pool.query("SELECT entry_id FROM ledger_entries WHERE claim_id = $1 AND employee_id = $2 AND amount_minor = $3 AND idempotency_key = $4", [claim.claimId, claim.employeeId, claim.amountMinor, `claim:${claim.claimId}:commit`]);
+      if (!result.rows[0]) return res.status(409).json({ error: { code: "LEDGER_NOT_COMMITTED", message: "Financial commit required" } });
+      fields.ledgerTxId = result.rows[0].entry_id;
     }
-
-    await claim.save();
-
-    return res.status(200).json({
-      success: true,
-      claimId: claim.claimId,
-      status: claim.status
-    });
+    const updated = await Claim.findOneAndUpdate(
+      { _id: claim._id, status: from, "transitions.transitionKey": { $ne: transitionKey } },
+      { $set: fields, $push: { transitions: { from, to, transitionKey, reason, actor, timestamp: new Date() } } },
+      { new: true, runValidators: true }
+    );
+    if (!updated) {
+      const current = await Claim.findById(claim._id);
+      if (current?.transitions.some(t => t.transitionKey === transitionKey)) return res.json({ success: true, status: current.status, applied: false });
+      return res.status(409).json({ error: { code: "ILLEGAL_TRANSITION", message: "Concurrent transition" } });
+    }
+    return res.json({ success: true, claimId: updated.claimId, status: updated.status, applied: true });
   } catch (error) {
     console.error("Internal transition error:", error);
     return res.status(500).json({ error: { code: "INTERNAL_ERROR", message: error.message } });

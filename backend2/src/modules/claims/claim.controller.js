@@ -386,8 +386,7 @@ export const submitClaim = async (req, res) => {
     } else if (claim.policyViolations.length > 0 || !policyResult.isCompliant || claim.amount > 15000) {
       nextStatus = CLAIM_STATUS.NEEDS_REVIEW;
     } else {
-      nextStatus = CLAIM_STATUS.APPROVED;
-      claim.ledgerTxId = `TX-${Date.now()}-${claim.claimId}`;
+      nextStatus = CLAIM_STATUS.NEEDS_REVIEW;
     }
 
     const transitionReason = isAutoRejected
@@ -515,7 +514,10 @@ export const managerDecision = async (req, res) => {
 
     const normalizedAction = action.toUpperCase();
     const fromStatus = claim.status;
-    const toStatus = normalizedAction === "APPROVE" ? CLAIM_STATUS.APPROVED : CLAIM_STATUS.REJECTED;
+    const toStatus = normalizedAction === "APPROVE" ? CLAIM_STATUS.NEEDS_REVIEW : CLAIM_STATUS.REJECTED;
+    if (normalizedAction === "APPROVE") {
+      return res.status(503).json({ success: false, message: "Financial approval requires the verified transactional worker." });
+    }
 
     claim.status = toStatus;
     claim.managerDecision = {

@@ -189,6 +189,7 @@ router.post("/claims/:id/retry", async (req, res) => {
       return res.status(404).json({ success: false, message: "Claim not found" });
     }
 
+    if (!["PROCESSING_FAILED"].includes(claim.status)) return res.status(409).json({ success: false, message: "Only failed processing may be retried" });
     claim.status = "QUEUED";
     await claim.save();
     await enqueueClaim(claim.claimId);
