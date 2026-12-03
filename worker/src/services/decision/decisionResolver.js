@@ -27,12 +27,16 @@ export function resolveDeterministicDecision(params) {
     anomaly,
     financial,
     managerApproval,
+    exactDuplicate = false,
     decidedAt = new Date().toISOString(),
   } = params;
 
   const policyVersion = policy
     ? { policyId: policy.policyId, version: policy.policyVersion }
     : null;
+
+  // Exact duplicate evidence is not a discretionary exception.
+  if (exactDuplicate) return {outcome:'REJECTED',reasonCodes:['EXACT_DUPLICATE_RECEIPT'],policyVersion,decidedBy:'SYSTEM',decidedAt};
 
   // If a Manager already intervened to approve or reject
   if (managerApproval) {
@@ -63,7 +67,7 @@ export function resolveDeterministicDecision(params) {
 
     if (financial?.status === 'INSUFFICIENT_BUDGET' || financial?.status === 'NO_BUDGET') {
       return {
-        outcome: 'REJECTED',
+        outcome: 'NEEDS_REVIEW',
         reasonCodes: [financial.status],
         policyVersion,
         decidedBy: 'MANAGER',
@@ -138,7 +142,7 @@ export function resolveDeterministicDecision(params) {
   if (anomaly && anomaly.flagged) {
     if (typeof anomaly.score === 'number' && anomaly.score >= 4.0) {
       return {
-        outcome: 'REJECTED',
+        outcome: 'NEEDS_REVIEW',
         reasonCodes: ['EXTREME_ANOMALY', `SCORE_${anomaly.score}`],
         policyVersion,
         decidedBy: 'SYSTEM',
@@ -168,7 +172,7 @@ export function resolveDeterministicDecision(params) {
 
     if (financial.status === 'INSUFFICIENT_BUDGET' || financial.status === 'NO_BUDGET') {
       return {
-        outcome: 'REJECTED',
+        outcome: 'NEEDS_REVIEW',
         reasonCodes: [financial.status],
         policyVersion,
         decidedBy: 'SYSTEM',

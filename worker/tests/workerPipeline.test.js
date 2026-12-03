@@ -130,3 +130,5 @@ describe('Worker pipeline integration and retry tests', () => {
     assert.equal(result.decision.managerReason, 'Legitimate business expense approved upon review');
   });
 });
+
+test('exact duplicate stops before extraction or ledger', async()=>{let status='QUEUED';const stages={};const proc=createProcessClaimProcessor({claimState:{getProcessingContext:async()=>({status,receipt:{objectKey:'x'}}),transition:async x=>{status=x.to},saveStageResult:async(_,stage,result)=>{stages[stage]=result}},storage:{getObject:async()=>({bytes:Buffer.from('same')})},fraudEngine:{screen:async()=>({exactDuplicateOf:'previous-claim'})},receiptAi:{extract:async()=>{throw Error('should not extract')}},ledger:{commitClaim:async()=>{throw Error('should not commit')}}});const result=await proc({data:{claimId:'new-claim'}});assert.equal(result.status,'REJECTED');assert.equal(status,'REJECTED');assert.equal(stages.decision.outcome,'REJECTED');});

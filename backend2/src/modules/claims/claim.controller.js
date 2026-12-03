@@ -248,11 +248,15 @@ export const managerDecision = async (req, res) => {
       });
     }
 
+    if (typeof notes !== "string" || notes.trim().length < 5 || notes.trim().length > 1000) return res.status(400).json({success:false,message:"Enter a review reason of 5–1000 characters."});
     const normalizedAction = action.toUpperCase();
     const fromStatus = claim.status;
     const toStatus = normalizedAction === "APPROVE" ? CLAIM_STATUS.NEEDS_REVIEW : CLAIM_STATUS.REJECTED;
     if (normalizedAction === "APPROVE") {
       if (claim.stageResults?.fraud?.verification?.verdict === "CONFIRMED_DUPLICATE" || claim.stageResults?.fraud?.screen?.exactDuplicateOf) return res.status(409).json({success:false,message:"Confirmed duplicate cannot be approved"});
+      const now = Date.now();
+      const date = claim.expenseDate.getTime();
+      if (date > now || date < now - 180 * 86400000 || claim.amountMinor > 10000000 || claim.stageResults?.policy?.outcome === "BLOCKED") return res.status(409).json({success:false,message:"A blocking policy violation cannot be overridden."});
       if (claim.amount > 500 && !claim.receiptUrl) return res.status(409).json({success:false,message:"Receipt required"});
       const reserved = await Claim.findOneAndUpdate({ _id: claim._id, status: fromStatus }, {
         $set: { status: "FINANCIAL_CHECK", managerDecision: { decision: "APPROVE", notes: notes || "", decidedBy: req.user.employeeId, decidedAt: new Date() } },
@@ -268,9 +272,9 @@ export const managerDecision = async (req, res) => {
       const status = committed ? "APPROVED" : "NEEDS_REVIEW";
       const updated = await Claim.findOneAndUpdate({ _id: claim._id, status: "FINANCIAL_CHECK" }, {
         $set: { status, ...(committed ? { ledgerTxId: financial.ledgerEntryId } : {}), "stageResults.financial": financial },
-        $push: { transitions: { from: "FINANCIAL_CHECK", to: status, transitionKey: `claim:${claim.claimId}:financial:${financial.status}`, actor: req.user.employeeId, timestamp: new Date() } }
+        $push: { transitions: { from: "FINANCIAL_CHECK", to: status, transitionKey: `claim:${claim.claimId}:financial:${financial.status}`, actor: req.user.employeeId, reason: committed ? notes.trim() : financial.status, timestamp: new Date() } }
       }, { new: true, runValidators: true });
-      return res.status(committed ? 200 : 409).json({ success: committed, message: committed ? "Claim approved" : financial.status, claim: updated });
+      return res.status(committed ? 200 : 409).json({ success: committed, message: committed ? "Claim approved" : financial.status === "NO_BUDGET" ? "Finance must allocate a budget for this employee and expense month." : financial.status === "INSUFFICIENT_BUDGET" ? "Insufficient remaining budget; finance must review the allocation." : "Financial verification pending", claim: updated });
     }
 
     claim.status = toStatus;

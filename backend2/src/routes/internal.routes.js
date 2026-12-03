@@ -153,7 +153,7 @@ router.post("/claims/:id/transitions", async (req, res) => {
     }
 
     const allowed = {
-      QUEUED: ["SCREENING"], SCREENING: ["PARSING"],
+      QUEUED: ["SCREENING"], SCREENING: ["PARSING", "REJECTED"],
       PARSING: ["POLICY_CHECK", "REJECTED", "NEEDS_REVIEW", "POSSIBLE_DUPLICATE"],
       POLICY_CHECK: ["ANOMALY_CHECK", "REJECTED", "NEEDS_REVIEW"],
       ANOMALY_CHECK: ["FINANCIAL_CHECK", "REJECTED", "NEEDS_REVIEW"],
@@ -231,7 +231,7 @@ router.put("/claims/:id/stages/:stage", async (req, res) => {
 router.post("/claims/:id/failures", async (req, res) => {
   try {
     const { id } = req.params;
-    const { stage, code, message, attempt } = req.body;
+    const { stage, code, message, attempt, exhausted } = req.body;
 
     const claim = await Claim.findOne({
       $or: [{ claimId: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null }]
@@ -241,15 +241,14 @@ router.post("/claims/:id/failures", async (req, res) => {
       return res.status(404).json({ error: { code: "CLAIM_NOT_FOUND", message: `Claim ${id} not found` } });
     }
 
-    claim.failures.push({
-      stage,
-      code,
-      message,
-      attempt,
-      timestamp: new Date()
-    });
-
-    await claim.save();
+    await Claim.updateOne({_id:claim._id}, {$push:{failures:{stage,code,message,attempt,timestamp:new Date()}}});
+    // No financial transaction has started in these states; an exhausted
+    // verification failure can be safely handed to an independent reviewer.
+    if (exhausted === true && stage === "process-claim") {
+      await Claim.findOneAndUpdate({_id:claim._id,verificationVersion:2,status:{$in:["QUEUED","SCREENING","PARSING","POLICY_CHECK","ANOMALY_CHECK"]}},[
+        {$set:{transitions:{$concatArrays:[{$ifNull:["$transitions",[]]},[{from:"$status",to:"NEEDS_REVIEW",transitionKey:`claim:${claim.claimId}:verification-exhausted`,reason:"Automatic verification unavailable after retries",actor:"SYSTEM",timestamp:new Date()}]]},status:"NEEDS_REVIEW","stageResults.decision":{outcome:"NEEDS_REVIEW",reasonCodes:["VERIFICATION_RETRIES_EXHAUSTED"],decidedBy:"SYSTEM"}}}
+      ]);
+    }
     return res.status(200).json({ success: true });
   } catch (error) {
     return res.status(500).json({ error: { code: "INTERNAL_ERROR", message: error.message } });

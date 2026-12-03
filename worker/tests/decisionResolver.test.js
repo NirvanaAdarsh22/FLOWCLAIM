@@ -82,14 +82,14 @@ describe('Deterministic Decision Resolver unit tests (§4 Decision Order)', () =
     assert.deepEqual(res.reasonCodes, ['ANOMALY_FLAGGED']);
   });
 
-  test('Rule 4c: extreme anomaly score >= 4.0 yields REJECTED immediately', () => {
+  test('Rule 4c: extreme anomaly score >= 4.0 requires review', () => {
     const res = resolveDeterministicDecision({
       extraction: { ok: true, data: {} },
       verification: { verdict: 'NOT_DUPLICATE' },
       policy: { outcome: 'PASS', violations: [] },
       anomaly: { flagged: true, score: 4.5, status: 'SCORED' },
     });
-    assert.equal(res.outcome, 'REJECTED');
+    assert.equal(res.outcome, 'NEEDS_REVIEW');
     assert.deepEqual(res.reasonCodes, ['EXTREME_ANOMALY', 'SCORE_4.5']);
   });
 
@@ -116,7 +116,7 @@ describe('Deterministic Decision Resolver unit tests (§4 Decision Order)', () =
     assert.equal(res.decidedBy, 'SYSTEM');
   });
 
-  test('Rule 5b: financial ledger INSUFFICIENT_BUDGET yields REJECTED', () => {
+  test('Rule 5b: financial ledger INSUFFICIENT_BUDGET requires review', () => {
     const res = resolveDeterministicDecision({
       extraction: { ok: true, data: {} },
       verification: { verdict: 'NOT_DUPLICATE' },
@@ -124,7 +124,7 @@ describe('Deterministic Decision Resolver unit tests (§4 Decision Order)', () =
       anomaly: { flagged: false, status: 'SCORED' },
       financial: { status: 'INSUFFICIENT_BUDGET' },
     });
-    assert.equal(res.outcome, 'REJECTED');
+    assert.equal(res.outcome, 'NEEDS_REVIEW');
     assert.deepEqual(res.reasonCodes, ['INSUFFICIENT_BUDGET']);
   });
 
@@ -155,3 +155,6 @@ describe('Deterministic Decision Resolver unit tests (§4 Decision Order)', () =
     assert.equal(res.decidedBy, 'MANAGER');
   });
 });
+
+test('exact duplicate is automatically rejected',()=>{assert.equal(resolveDeterministicDecision({exactDuplicate:true}).outcome,'REJECTED');});
+test('missing budget after manager approval stays in review',()=>{assert.equal(resolveDeterministicDecision({managerApproval:{action:'APPROVE'},financial:{status:'NO_BUDGET'}}).outcome,'NEEDS_REVIEW');});

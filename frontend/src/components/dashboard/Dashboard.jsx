@@ -118,7 +118,7 @@ function normalizeBackendClaim(c) {
     verifiedReceipt: extractedReceipt,
     stageResults: c.stageResults || {},
     policyViolations: [...new Set([...(c.policyViolations || []), ...(c.stageResults?.policy?.violations || []).map(v => v.description || v.code).filter(Boolean)])],
-    reviewReason: (c.policyViolations && c.policyViolations.length > 0)
+    reviewReason: c.stageResults?.financial?.status === 'NO_BUDGET' ? 'Finance must allocate a budget for the expense month' : c.stageResults?.financial?.status === 'INSUFFICIENT_BUDGET' ? 'Insufficient remaining budget — finance review required' : (c.policyViolations && c.policyViolations.length > 0)
       ? c.policyViolations.join(' • ')
       : (c.transitions?.at(-1)?.reason || (isDuplicate ? 'Duplicate receipt or matching expense details detected' : null)),
     pipeline: {

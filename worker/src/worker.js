@@ -64,7 +64,9 @@ async function bootstrap(deps = {}) {
       case JOB_NAMES.PROCESS_CLAIM:
         return processClaimProcessor(job);
       case JOB_NAMES.COMMIT_MANAGER_APPROVAL:
-        return commitManagerApprovalProcessor(job);
+        // Manager decisions now use the authenticated synchronous API.
+        // Do not execute old queue payloads without a fresh authorized request.
+        return { claimId: job.data?.claimId, skipped: true, reason: 'LEGACY_MANAGER_JOB' };
       case JOB_NAMES.RECONCILE_LEDGER:
         return reconciliationService.reconcile();
       default:
@@ -106,6 +108,7 @@ async function bootstrap(deps = {}) {
           code: 'WORKER_JOB_FAILED',
           message: "Worker processing failed",
           attempt: job.attemptsMade || 1,
+          exhausted: job.name === JOB_NAMES.PROCESS_CLAIM && job.attemptsMade >= (job.opts?.attempts || 1),
         });
       } catch {
         // Suppress secondary reporting errors

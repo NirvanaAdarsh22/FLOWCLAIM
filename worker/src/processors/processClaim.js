@@ -63,6 +63,12 @@ export function createProcessClaimProcessor(dependencies) {
     });
 
     await claimState.saveStageResult(claimId, 'fraud', { screen: fraudScreen });
+    if (fraudScreen.exactDuplicateOf && fraudScreen.exactDuplicateOf !== claimId) {
+      const decision = resolveDeterministicDecision({verification:{verdict:'CONFIRMED_DUPLICATE'}, exactDuplicate:true});
+      await claimState.saveStageResult(claimId, 'decision', decision);
+      await claimState.transition({claimId,from:'SCREENING',to:'REJECTED',transitionKey:`claim:${claimId}:transition:SCREENING-REJECTED:exact-duplicate`,reason:'Exact duplicate receipt (SHA-256)',actor:'SYSTEM'});
+      return {claimId,status:'REJECTED',decision};
+    }
 
     // 3. Stage 4: Transition SCREENING -> PARSING
     await claimState.transition({
@@ -234,14 +240,14 @@ export function createProcessClaimProcessor(dependencies) {
 
     if (anomalyResult.flagged) {
       const isExtreme = typeof anomalyResult.score === 'number' && anomalyResult.score >= 4.0;
-      const targetStatus = isExtreme ? 'REJECTED' : 'NEEDS_REVIEW';
+      const targetStatus = 'NEEDS_REVIEW';
       await claimState.transition({
         claimId,
         from: 'ANOMALY_CHECK',
         to: targetStatus,
         transitionKey: `claim:${claimId}:transition:ANOMALY_CHECK-${targetStatus}:anomaly-${isExtreme ? 'extreme' : 'flagged'}`,
         reason: isExtreme
-          ? `REJECTED: Extreme anomaly detected (score: ${anomalyResult.score})`
+          ? `Manual review: extreme anomaly detected (score: ${anomalyResult.score})`
           : `Anomaly flagged: ${anomalyResult.explanation} (score: ${anomalyResult.score})`,
         actor: 'SYSTEM',
       });
