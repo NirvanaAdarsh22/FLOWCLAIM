@@ -28,7 +28,7 @@ describe('Receipt AI: Breach Summarizer & Prompt Injection Defense', () => {
       ],
     });
 
-    assert.equal(summary.modelId, 'gemini-1.5-flash');
+    assert.equal(summary.modelId, 'gemini-3.5-flash-lite');
     assert.ok(summary.text.includes('₹2,500'));
     assert.ok(summary.generatedAt);
   });

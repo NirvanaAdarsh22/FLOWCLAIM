@@ -5,7 +5,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReceiptExtractor } from '../src/extraction/extractor.js';
-import { MockGeminiClient } from '../src/gemini/client.js';
+import { GoogleGeminiClient, MockGeminiClient } from '../src/gemini/client.js';
 
 describe('Receipt AI: Extractor & Validation Taxonomy', () => {
   const dummyBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // PDF magic number
@@ -190,5 +190,56 @@ describe('Receipt AI: Extractor & Validation Taxonomy', () => {
     assert.equal(res.ok, false);
     assert.equal(res.code, 'NOT_A_FINANCIAL_DOCUMENT');
     assert.equal(res.retryable, false);
+  });
+
+  test('supports image/webp receipts and preserves isFinancialDocument and documentType', async () => {
+    const client = new MockGeminiClient({
+      defaultFileResponse: JSON.stringify({
+        isFinancialDocument: true,
+        documentType: 'INVOICE',
+        merchant: 'IndiGo Airlines',
+        transactionDate: '2026-11-18',
+        currency: 'INR',
+        subtotalMinor: 450000,
+        taxMinor: 22500,
+        totalMinor: 472500,
+        lineItems: [{ description: 'BOM-BLR Ticket', quantity: 1, amountMinor: 472500 }],
+      }),
+    });
+    const extractor = createReceiptExtractor({ client });
+    const res = await extractor.extract({
+      claimId: 'claim-webp-1',
+      bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+      contentType: 'image/webp',
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.data.isFinancialDocument, true);
+    assert.equal(res.data.documentType, 'INVOICE');
+    assert.equal(res.data.modelId, 'gemini-3.5-flash-lite');
+  });
+
+  test('GoogleGeminiClient sends API key via x-goog-api-key header instead of URL query string', async () => {
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = '';
+    let capturedHeaders = {};
+    globalThis.fetch = async (url, init) => {
+      capturedUrl = String(url);
+      capturedHeaders = init?.headers || {};
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      const client = new GoogleGeminiClient({ apiKey: 'dummy-test-key' });
+      await client.generateText({ prompt: 'ping' });
+      assert.equal(capturedUrl.includes('?key='), false);
+      assert.equal(capturedUrl.includes('/models/gemini-3.5-flash-lite:generateContent'), true);
+      assert.equal(capturedHeaders['x-goog-api-key'], 'dummy-test-key');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

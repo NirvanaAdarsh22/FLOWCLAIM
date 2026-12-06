@@ -7,6 +7,7 @@
 export const SUPPORTED_CONTENT_TYPES = Object.freeze([
   'image/jpeg',
   'image/png',
+  'image/webp',
   'application/pdf',
 ]);
 

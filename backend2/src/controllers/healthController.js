@@ -29,5 +29,7 @@ export const checkDatabaseHealth = async (req, res) => {
 
 export const checkPipelineHealth = async (req,res) => {
   const worker = await probe(async () => { if (!await redis.get("flowclaim:worker:heartbeat")) throw new Error("Worker unavailable"); });
-  return res.status(worker === "connected" ? 200 : 503).json({success:worker === "connected",worker});
+  const geminiConfigured = Boolean((process.env.GEMINI_API_KEY || "").trim());
+  const geminiModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  return res.status(worker === "connected" ? 200 : 503).json({success:worker === "connected",worker,geminiConfigured,geminiModel});
 };

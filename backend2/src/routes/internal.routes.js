@@ -116,6 +116,8 @@ router.get("/claims/:id/context", async (req, res) => {
           ? "application/pdf"
           : (claim.receiptUrl || "").endsWith(".png")
           ? "image/png"
+          : (claim.receiptUrl || "").endsWith(".webp")
+          ? "image/webp"
           : "image/jpeg"
       }
     });
@@ -213,6 +215,9 @@ router.put("/claims/:id/stages/:stage", async (req, res) => {
     // Also populate top-level convenience fields if applicable
     if (stage === "fraud" && stageResult.screen?.dhash) {
       claim.receiptFingerprint = stageResult.screen.dhash;
+    }
+    if (stage === "extraction" && stageResult?.ok && stageResult?.data) {
+      claim.verifiedReceipt = stageResult.data;
     }
 
     await claim.save();

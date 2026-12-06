@@ -11,7 +11,7 @@
  * @param {object} params
  * @param {import('../gemini/client.js').GeminiClientPort | any} params.client
  * @param {object} params.config
- * @param {string} [params.config.model='gemini-1.5-flash']
+ * @param {string} [params.config.model='gemini-3.5-flash-lite']
  * @returns {{
  *   summarize: (req: {
  *     claimId: string,
@@ -26,7 +26,7 @@ export function createBreachSummarizer({ client, config = {} }) {
     throw new Error("createBreachSummarizer requires a client implementing 'generateText'");
   }
 
-  const model = config.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash';
+  const model = config.model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
   return {
     /**

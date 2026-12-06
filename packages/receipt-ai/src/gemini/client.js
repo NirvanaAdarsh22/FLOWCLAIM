@@ -93,7 +93,7 @@ export class GoogleGeminiClient {
    * @param {{ apiKey?: string, baseUrl?: string }} [config]
    */
   constructor(config = {}) {
-    this.apiKey = config.apiKey || process.env.GEMINI_API_KEY || '';
+    this.apiKey = String(config.apiKey || process.env.GEMINI_API_KEY || '').trim();
     this.baseUrl = config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta';
   }
 
@@ -115,8 +115,8 @@ export class GoogleGeminiClient {
       throw new GeminiUnavailableError('GEMINI_API_KEY is not configured');
     }
 
-    const modelId = req.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash';
-    const url = `${this.baseUrl}/models/${modelId}:generateContent?key=${this.apiKey}`;
+    const modelId = req.model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const url = `${this.baseUrl}/models/${modelId}:generateContent`;
 
     const parts = [
       { text: req.prompt },
@@ -157,8 +157,8 @@ export class GoogleGeminiClient {
       throw new GeminiUnavailableError('GEMINI_API_KEY is not configured');
     }
 
-    const modelId = req.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash';
-    const url = `${this.baseUrl}/models/${modelId}:generateContent?key=${this.apiKey}`;
+    const modelId = req.model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const url = `${this.baseUrl}/models/${modelId}:generateContent`;
 
     const body = {
       contents: [{ parts: [{ text: req.prompt }] }],
@@ -183,7 +183,10 @@ export class GoogleGeminiClient {
     try {
       response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey,
+        },
         body: JSON.stringify(body),
       });
     } catch (networkErr) {

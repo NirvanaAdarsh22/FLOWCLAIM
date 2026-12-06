@@ -13,10 +13,14 @@
  */
 export function createReceiptAiAdapter(options = {}) {
   let realReceiptAi = options.receiptAiModule || null;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const defaultTolerance = Number.isFinite(Number(process.env.RECEIPT_TOTAL_TOLERANCE_MINOR))
+    ? Number(process.env.RECEIPT_TOTAL_TOLERANCE_MINOR)
+    : 100;
 
   const client = options.client || (
-    process.env.GEMINI_API_KEY && realReceiptAi?.GoogleGeminiClient
-      ? new realReceiptAi.GoogleGeminiClient({ apiKey: process.env.GEMINI_API_KEY })
+    apiKey && realReceiptAi?.GoogleGeminiClient
+      ? new realReceiptAi.GoogleGeminiClient({ apiKey })
       : null
   );
 
@@ -27,7 +31,10 @@ export function createReceiptAiAdapter(options = {}) {
       }
 
       if (realReceiptAi?.createReceiptExtractor && client) {
-        const extractor = realReceiptAi.createReceiptExtractor({ client, config: options.config || {} });
+        const extractor = realReceiptAi.createReceiptExtractor({
+          client,
+          config: { totalToleranceMinor: defaultTolerance, ...(options.config || {}) },
+        });
         return extractor.extract({ claimId, bytes, contentType, fileName });
       }
 
@@ -37,6 +44,14 @@ export function createReceiptAiAdapter(options = {}) {
     async summarize({ claimId, decision, violations = [], anomaly = null }) {
       if (options.summarizeMock) {
         return options.summarizeMock({ claimId, decision, violations, anomaly });
+      }
+
+      if (realReceiptAi?.createBreachSummarizer && client) {
+        const summarizer = realReceiptAi.createBreachSummarizer({
+          client,
+          config: options.config || {},
+        });
+        return summarizer.summarize({ claimId, decision, violations, anomaly });
       }
 
       // Default deterministic breach summary generator (post-decision)
@@ -55,7 +70,7 @@ export function createReceiptAiAdapter(options = {}) {
 
       return {
         text: reasons.join(' '),
-        modelId: 'gemini-1.5-flash',
+        modelId: 'system-deterministic',
         generatedAt: new Date().toISOString(),
       };
     },

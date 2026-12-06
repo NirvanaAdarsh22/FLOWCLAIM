@@ -19,7 +19,7 @@ import { GeminiUnavailableError } from '../gemini/client.js';
  * @param {object} params
  * @param {import('../gemini/client.js').GeminiClientPort | any} params.client
  * @param {object} params.config
- * @param {string} [params.config.model='gemini-1.5-flash']
+ * @param {string} [params.config.model='gemini-3.5-flash-lite']
  * @param {number} [params.config.totalToleranceMinor=0]
  * @returns {{
  *   extract: (req: { claimId: string, bytes: Uint8Array, contentType: string }) => Promise<any>
@@ -30,7 +30,7 @@ export function createReceiptExtractor({ client, config = {} }) {
     throw new Error("createReceiptExtractor requires a client implementing 'generateFromFile'");
   }
 
-  const model = config.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash';
+  const model = config.model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const totalToleranceMinor = typeof config.totalToleranceMinor === 'number' ? config.totalToleranceMinor : 0;
 
   return {
@@ -124,6 +124,8 @@ export function createReceiptExtractor({ client, config = {} }) {
       return {
         ok: true,
         data: {
+          isFinancialDocument: validData.isFinancialDocument !== false,
+          documentType: validData.documentType || 'RECEIPT',
           merchant: validData.merchant,
           transactionDate: validData.transactionDate,
           currency: 'INR',
