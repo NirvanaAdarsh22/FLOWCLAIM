@@ -1,20 +1,15 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   X,
   UploadCloud,
   CheckCircle2,
-  AlertTriangle,
-  Receipt,
   Sparkles,
-  ShieldCheck,
-  FileCheck
+  ShieldCheck
 } from 'lucide-react';
 import { claimsApi } from '../../services/api.js';
 import './SubmitClaimModal.css';
 
 export default function SubmitClaimModal({ isOpen, onClose, onClaimSubmitted }) {
-  if (!isOpen) return null;
-
   const [formData, setFormData] = useState({
     title: '',
     merchant: '',
@@ -30,6 +25,8 @@ export default function SubmitClaimModal({ isOpen, onClose, onClaimSubmitted }) 
   const [hashStatus, setHashStatus] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  if (!isOpen) return null;
 
   const categories = [
     { value: 'Food', label: 'Food & Meals (Cap: ₹2,500/day)' },

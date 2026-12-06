@@ -62,7 +62,7 @@ export function createReceiptExtractor({ client, config = {} }) {
       // 3. Invoke multimodal Gemini model
       let response;
       try {
-        const prompt = `Extract all financial details from this receipt for Claim ${claimId}. Return exact values in minor units (paise) conforming strictly to the requested schema.`;
+        const prompt = `Extract all financial details from this receipt for Claim ${claimId}, including every visible itemized charge in lineItems (description, quantity, amountMinor). Return exact values in minor units (paise) conforming strictly to the requested schema.`;
         response = await client.generateFromFile({
           model,
           systemInstruction: EXTRACTION_SYSTEM_INSTRUCTION,
@@ -85,7 +85,7 @@ export function createReceiptExtractor({ client, config = {} }) {
         return createExtractionError(
           'MODEL_UNAVAILABLE',
           `Extraction model error: ${err.message}`,
-          true
+          false
         );
       }
 

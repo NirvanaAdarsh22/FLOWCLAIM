@@ -242,4 +242,27 @@ describe('Receipt AI: Extractor & Validation Taxonomy', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  test('maps non-transient Gemini 400 error to non-retryable MODEL_UNAVAILABLE', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ error: { code: 400, message: 'User location is not supported', status: 'FAILED_PRECONDITION' } }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } }
+    );
+
+    try {
+      const client = new GoogleGeminiClient({ apiKey: 'dummy-test-key' });
+      const extractor = createReceiptExtractor({ client });
+      const res = await extractor.extract({
+        claimId: 'claim-400-geo',
+        bytes: dummyBytes,
+        contentType: 'image/png',
+      });
+      assert.equal(res.ok, false);
+      assert.equal(res.code, 'MODEL_UNAVAILABLE');
+      assert.equal(res.retryable, false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

@@ -5,20 +5,14 @@
  * Plain React JSX styled with the FlowClaim Light Cream design system.
  */
 
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../../components/layout/Navbar.jsx';
 import { financeApi } from '../../services/financeApi.js';
 import {
   Landmark,
   PlusCircle,
-  FileSpreadsheet,
-  History,
-  ShieldCheck,
-  TrendingDown,
-  TrendingUp,
-  AlertCircle,
-  DollarSign
+  AlertCircle
 } from 'lucide-react';
 
 /**
@@ -46,11 +40,7 @@ export function FinanceDashboard() {
     return 'budgets';
   };
 
-  const [activeTab, setActiveTab] = useState(() => resolveTabFromPath(location.pathname));
-
-  useEffect(() => {
-    setActiveTab(resolveTabFromPath(location.pathname));
-  }, [location.pathname]);
+  const activeTab = resolveTabFromPath(location.pathname);
   const [budgets, setBudgets] = useState([]);
   const [ledgerEntries, setLedgerEntries] = useState([]);
   const [auditEvents, setAuditEvents] = useState([]);
@@ -63,11 +53,7 @@ export function FinanceDashboard() {
   const [limitRupees, setLimitRupees] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
 
-  useEffect(() => {
-    loadData();
-  }, [activeTab]);
-
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -86,7 +72,12 @@ export function FinanceDashboard() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { void loadData(); }, 0);
+    return () => clearTimeout(timer);
+  }, [loadData]);
 
   async function handleCreateBudget(e) {
     e.preventDefault();
@@ -184,7 +175,6 @@ export function FinanceDashboard() {
               <button
                 key={tab}
                 onClick={() => {
-                  setActiveTab(tab);
                   navigate(tab === 'budgets' ? '/finance/budgets' : `/finance/${tab}`);
                 }}
                 className={`fc-tab-btn ${activeTab === tab ? 'active' : ''}`}
@@ -415,6 +405,7 @@ export function FinanceDashboard() {
 /**
  * Named route export required by Contract §2.5.
  */
+/* eslint-disable react-refresh/only-export-components */
 export const FinanceRoutes = [
   {
     path: '/finance',

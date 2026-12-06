@@ -30,7 +30,7 @@ async function request(path, options = {}) {
 }
 
 function handleLocalFallback(path, options) {
-  const [endpoint, queryStr] = path.split('?');
+  const [endpoint] = path.split('?');
   const method = (options.method || 'GET').toUpperCase();
 
   if (endpoint === '/budgets') {

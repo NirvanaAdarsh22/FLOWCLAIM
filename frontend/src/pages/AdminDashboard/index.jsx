@@ -5,23 +5,15 @@
  * Plain React JSX styled with the FlowClaim Light Cream design system.
  */
 
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../../components/layout/Navbar.jsx';
 import { normalizeRole } from '../../context/AuthContext.jsx';
 import { adminApi } from '../../services/adminApi.js';
 import {
   ShieldAlert,
-  Users,
   Activity,
-  HeartPulse,
-  RefreshCw,
-  Server,
-  Database,
-  Layers,
-  CheckCircle2,
-  AlertTriangle,
-  RotateCcw
+  Layers
 } from 'lucide-react';
 
 export function AdminDashboard() {
@@ -34,11 +26,7 @@ export function AdminDashboard() {
     return 'users';
   };
 
-  const [activeTab, setActiveTab] = useState(() => resolveTabFromPath(location.pathname));
-
-  useEffect(() => {
-    setActiveTab(resolveTabFromPath(location.pathname));
-  }, [location.pathname]);
+  const activeTab = resolveTabFromPath(location.pathname);
   const [users, setUsers] = useState([]);
   const [stats, setStats] = useState(null);
   const [health, setHealth] = useState(null);
@@ -46,11 +34,7 @@ export function AdminDashboard() {
   const [error, setError] = useState(null);
   const [actionMsg, setActionMsg] = useState('');
 
-  useEffect(() => {
-    loadData();
-  }, [activeTab]);
-
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -69,7 +53,12 @@ export function AdminDashboard() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { void loadData(); }, 0);
+    return () => clearTimeout(timer);
+  }, [loadData]);
 
   async function handleRoleChange(userId, newRole) {
     try {
@@ -144,7 +133,6 @@ export function AdminDashboard() {
               <button
                 key={tab}
                 onClick={() => {
-                  setActiveTab(tab);
                   setActionMsg('');
                   navigate(tab === 'users' ? '/admin/users' : `/admin/${tab}`);
                 }}
@@ -349,6 +337,7 @@ export function AdminDashboard() {
 /**
  * Named route export required by Contract §2.5.
  */
+/* eslint-disable react-refresh/only-export-components */
 export const AdminRoutes = [
   {
     path: '/admin',

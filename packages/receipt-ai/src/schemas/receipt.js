@@ -198,6 +198,7 @@ export const GEMINI_RECEIPT_JSON_SCHEMA = Object.freeze({
     totalMinor: { type: 'integer', description: 'Final total amount in minor units (paise)' },
     lineItems: {
       type: 'array',
+      description: 'Every visible itemized product, service, or charge on the receipt/invoice',
       items: {
         type: 'object',
         properties: {
@@ -218,5 +219,5 @@ export const GEMINI_RECEIPT_JSON_SCHEMA = Object.freeze({
       },
     },
   },
-  required: ['merchant', 'transactionDate', 'currency', 'taxMinor', 'totalMinor'],
+  required: ['isFinancialDocument', 'documentType', 'merchant', 'transactionDate', 'currency', 'lineItems', 'taxMinor', 'totalMinor'],
 });

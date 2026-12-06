@@ -4,7 +4,8 @@
  * Supports backend API authentication as well as demo persona switching (demo mode only).
  */
 
-import React, { createContext, useContext, useState } from 'react';
+/* eslint-disable react-refresh/only-export-components */
+import { createContext, useContext, useState } from 'react';
 import { authApi, tokenStorage, userStorage } from '../services/api.js';
 
 const AuthContext = createContext(null);
@@ -70,7 +71,7 @@ const DEMO_TOKEN_KEYS = {
 export function AuthProvider({ children }) {
   const [token, setTokenState] = useState(() => { const t = tokenStorage.get(); return import.meta.env.PROD && isDemoToken(t) ? null : t; });
   const [user, setUserState] = useState(() => userStorage.get());
-  const [loading, setLoading] = useState(false);
+  const [loading] = useState(false);
 
   const isDemo = Boolean(user?.isDemo || isDemoToken(token));
   const role = normalizeRole(user?.role);

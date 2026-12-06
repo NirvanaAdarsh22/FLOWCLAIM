@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { claimsApi } from '../../services/api.js';
 import Navbar from '../layout/Navbar';
@@ -7,14 +7,9 @@ import ClaimDetailsModal from '../claims/ClaimDetailsModal';
 import {
   Plus,
   Search,
-  Filter,
   CheckCircle2,
   Clock,
-  AlertTriangle,
-  FileText,
   DollarSign,
-  TrendingUp,
-  ShieldCheck,
   BrainCircuit,
   Eye,
   Check,
@@ -179,9 +174,14 @@ export default function Dashboard() {
   }, [role, isDemo]);
 
   useEffect(() => {
-    loadClaims();
+    const seqRef = sequence;
+    const initTimer = setTimeout(() => { void loadClaims(); }, 0);
     const timer = setInterval(() => { if (!pending.current) loadClaims(); }, 5000);
-    return () => { clearInterval(timer); sequence.current++; };
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(timer);
+      seqRef.current += 1;
+    };
   }, [loadClaims]);
 
   // Handle new claim creation
